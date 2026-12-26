@@ -89,6 +89,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 "--disable-blink-features=AutomationControlled",
             ],
         )
+        # Disfarça o navegador como um Safari/Chrome real em Angola
         context = browser.new_context(
             viewport={"width": 1366, "height": 900},
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -231,5 +232,3 @@ placeholder_status = st.empty()
 placeholder_tabela = st.empty()
 
 if st.session_state.dados:
-    placeholder_tabela.dataframe(pd.DataFrame(st.session_state.dados).iloc[::-1], use_container_width=True)
-
