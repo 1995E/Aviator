@@ -88,8 +88,8 @@ else:
 # --- Debug Preview ---
 with st.expander("🖥️ Live Headless Browser View (Debug)", expanded=True):
     if os.path.exists("status.txt"):
-    with open("status.txt") as f:
-        st.caption(f"Scraper Status: **{f.read()}**")
+        with open("status.txt") as f:
+            st.caption(f"Scraper Status: **{f.read()}**")
 
 
 # Auto-refresh loop
