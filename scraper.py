@@ -92,57 +92,65 @@ def run_scraper():
                 # 1. Automated Login
         if username and password:
             try:
-                page.get_by_text("ENTRAR", exact=True).first.click(
-                    timeout=5000
-                )
+                log_status("Clicking Entrar button...")
+                page.locator("button, a, div").filter(
+                    has_text=re.compile(r"^entrar$", re.I)
+                ).first.click(timeout=8000)
                 page.wait_for_timeout(2000)
+                page.screenshot(path=DEBUG_IMG)
 
-                # Target the text/number input directly inside the login form
-                # Grab all visible inputs in the modal and fill the first one (phone) and second one (password)
-                modal_inputs = page.locator(
-                    "input:not([type='hidden']):not([type='checkbox'])"
-                )
-
-                phone_input = modal_inputs.nth(0)
-                phone_input.click()
-                phone_input.fill("")  # Clear any pre-filled text
-                page.keyboard.type(
-                    str(username), delay=50
-                )  # Simulate real typing so React/Vue registers it
-
+                log_status("Typing phone number and password...")
+                # Find the password input first, then grab the visible input immediately preceding it
                 pass_input = page.locator("input[type='password']").first
+                phone_input = page.locator(
+                    "input:not([type='hidden']):not([type='checkbox']):not([type='password'])"
+                ).first
+
+                phone_input.click()
+                page.keyboard.type(str(username), delay=60)
+
                 pass_input.click()
-                pass_input.fill("")
-                page.keyboard.type(str(password), delay=50)
+                page.keyboard.type(str(password), delay=60)
 
                 page.wait_for_timeout(1000)
                 page.screenshot(path=DEBUG_IMG)
 
-                # Click the green ENTRAR submit button inside the modal
-                page.locator("button:has-text('ENTRAR')").last.click()
+                log_status("Submitting login form...")
+                # Click the green submit button inside the modal (the last 'Entrar' button on the page)
+                page.locator("button").filter(
+                    has_text=re.compile(r"^entrar$", re.I)
+                ).last.click(timeout=5000)
                 page.wait_for_timeout(7000)
                 page.screenshot(path=DEBUG_IMG)
+                log_status("Login submitted. Looking for Aviator...")
             except Exception as e:
-                with open("login_error.txt", "w") as err_f:
-                    err_f.write(str(e))
+                log_status(f"Login error: {e}")
         else:
-            with open("login_error.txt", "w") as err_f:
-                err_f.write(
-                    f"Missing credentials: USER={bool(username)}, PASS={bool(password)}"
+            log_status(
+                f"ERROR: Missing Secrets (USER={bool(username)}, PASS={bool(password)})"
+            )
+
+        # 2. Click on Aviator (either by text or the airplane icon in the left sidebar)
+        try:
+            aviator_btn = page.locator("a, button, div").filter(
+                has_text=re.compile(r"aviator", re.I)
+            )
+            if aviator_btn.count() > 0:
+                aviator_btn.first.click(timeout=8000)
+            else:
+                # Fallback: navigate directly to Bantubet's Aviator game route
+                page.goto(
+                    "https://bantubet.co.ao", timeout=30000
                 )
 
-
-        
-        # 2. Navigate directly to Aviator
-        try:
-            # Click Aviator in the top/lobby menu
-            page.get_by_text("Aviator", exact=False).first.click(timeout=10000)
             page.wait_for_timeout(8000)
             page.screenshot(path=DEBUG_IMG)
+            log_status("Aviator page loaded. Listening for rounds...")
         except Exception as e:
-            print(f"Aviator navigation error: {e}")
-
-
+            log_status(f"Aviator navigation error: {e}")
+ 
+        
+        
         # 2. Click on Aviator in the menu/lobby
         try:
             page.get_by_text("Aviator", exact=False).first.click(timeout=10000)
