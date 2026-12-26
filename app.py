@@ -8,8 +8,8 @@ st.title("Aviator Round History — Live Monitor")
 
 BIN_ID = st.secrets["BIN_ID"]
 API_KEY = st.secrets["API_KEY"]
-URL = f"https://jsonbin.io{BIN_ID}"
-HEADERS = {"X-Master-Key": API_KEY}
+URL = f"https://jsonbin.io{6b2ffab820bef432c746aca8}"
+HEADERS = {"X-Master-Key": $2a$10$N5S523yzrzwjBeFXJT9PzOHftvGyN.BTNnMpFRbsZbsR2Ahk0f3Xy}
 
 
 def load_rounds() -> pd.DataFrame:
