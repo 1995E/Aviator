@@ -240,3 +240,4 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 st.session_state.dados.append({
                                     "Data": agora.strftime("%Y-%m-%d"),
                                     "Hora": agora.strftime("%H:%M:%S"),
+                                    })
