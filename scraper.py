@@ -50,7 +50,7 @@ def parse_sfs2x_packet(payload: bytes):
 
 def on_websocket(ws):
     if "spribegaming.com" in ws.url:
-        log_status("Connected to Spribe Aviator WebSocket! Waiting for rounds...")
+        log_status("Connected to Spribe Aviator WebSocket! Capturing rounds...")
 
         def handle_frame(payload):
             if isinstance(payload, bytes):
@@ -65,6 +65,44 @@ def on_websocket(ws):
 
         ws.on("framereceived", handle_frame)
 
+def fill_and_submit_login(page, username: str, password: str):
+    """Finds the active login modal containing the password field and fills both inputs."""
+    pass_input = page.locator("input[type='password']:visible").first
+    pass_input.wait_for(state="visible", timeout=8000)
+
+    # Walk up to the form/modal container holding the password input so we ignore background inputs
+    form_container = pass_input.locator("xpath=ancestor::form[1]")
+    if form_container.count() == 0:
+        form_container = pass_input.locator("xpath=ancestor::div[3]")
+
+    phone_input = form_container.locator(
+        "input:not([type='password']):not([type='checkbox']):not([type='hidden'])"
+    ).first
+
+    # Click and type phone number
+    phone_input.click(force=True)
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Backspace")
+    page.keyboard.type(username, delay=70)
+
+    # Click and type password
+    pass_input.click(force=True)
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Backspace")
+    page.keyboard.type(password, delay=70)
+
+    page.wait_for_timeout(800)
+    page.screenshot(path=DEBUG_IMG)
+
+    # Submit via button inside the same modal or Enter key
+    submit_btn = form_container.locator("button").filter(
+        has_text=re.compile(r"entrar", re.I)
+    )
+    if submit_btn.count() > 0:
+        submit_btn.last.click(force=True)
+    else:
+        page.keyboard.press("Enter")
+
 def run_scraper():
     try:
         init_csv()
@@ -76,6 +114,10 @@ def run_scraper():
 
         username = os.environ.get("BANTUBET_USER", "").strip()
         password = os.environ.get("BANTUBET_PASS", "").strip()
+
+        if not username or not password:
+            log_status("ERROR: BANTUBET_USER or BANTUBET_PASS is empty in Streamlit Secrets!")
+            return
 
         log_status("Launching headless browser...")
         with sync_playwright() as p:
@@ -103,65 +145,37 @@ def run_scraper():
             page.wait_for_timeout(5000)
             page.screenshot(path=DEBUG_IMG)
 
-            # 1. Automated Login
-            if username and password:
-                try:
-                    log_status("Opening login modal...")
-                    page.get_by_text("Entrar", exact=False).first.click(timeout=8000)
-                    page.wait_for_timeout(2000)
-                    page.screenshot(path=DEBUG_IMG)
+            # 1. Open login modal if not already visible
+            if page.locator("input[type='password']:visible").count() == 0:
+                log_status("Clicking Entrar button...")
+                page.get_by_text("Entrar", exact=False).first.click(timeout=8000)
+                page.wait_for_timeout(2000)
 
-                    log_status("Filling phone number and password...")
-                    pass_input = page.locator("input[type='password']").first
-                    pass_input.wait_for(state="visible", timeout=8000)
+            log_status("Filling login credentials inside modal...")
+            fill_and_submit_login(page, username, password)
+            page.wait_for_timeout(7000)
+            page.screenshot(path=DEBUG_IMG)
 
-                    # Locate the visible text/number input inside the same form/modal before password
-                    visible_inputs = page.locator(
-                        "input:visible:not([type='hidden']):not([type='checkbox']):not([type='password'])"
-                    )
-                    phone_input = visible_inputs.first
-
-                    phone_input.click()
-                    phone_input.fill("")
-                    page.keyboard.type(username, delay=60)
-
-                    pass_input.click()
-                    pass_input.fill("")
-                    page.keyboard.type(password, delay=60)
-
-                    page.wait_for_timeout(800)
-                    page.screenshot(path=DEBUG_IMG)
-
-                    log_status("Submitting login...")
-                    # Click the submit button inside the modal (last 'Entrar' button)
-                    page.locator("button").filter(
-                        has_text=re.compile(r"entrar", re.I)
-                    ).last.click(timeout=5000)
-
-                    page.wait_for_timeout(7000)
-                    page.screenshot(path=DEBUG_IMG)
-                except Exception as login_err:
-                    log_status(f"Login warning: {login_err}")
+            # 2. Click on Aviator SPRIBE card
+            log_status("Opening Aviator SPRIBE...")
+            aviator_card = page.locator("img[alt*='Aviator' i], a:has-text('Aviator'), div:has-text('Aviator')").first
+            if aviator_card.count() > 0:
+                aviator_card.click(force=True, timeout=8000)
             else:
-                log_status("WARNING: BANTUBET_USER or BANTUBET_PASS missing in Secrets!")
+                # Click the Aviator SPRIBE card visible at x=395, y=680
+                page.mouse.click(395, 680)
 
-            # 2. Navigate to Aviator
-            try:
-                log_status("Opening Aviator game...")
-                aviator_link = page.locator("a, button, div").filter(
-                    has_text=re.compile(r"aviator", re.I)
-                )
-                if aviator_link.count() > 0:
-                    aviator_link.first.click(timeout=8000)
-                else:
-                    # Click the Aviator icon in the left vertical menu (x ~ 22, y ~ 530)
-                    page.mouse.click(22, 530)
+            page.wait_for_timeout(5000)
+            page.screenshot(path=DEBUG_IMG)
 
+            # 3. If clicking Aviator triggered a second login prompt, fill it again
+            if page.locator("input[type='password']:visible").count() > 0:
+                log_status("Re-submitting login prompt for Aviator...")
+                fill_and_submit_login(page, username, password)
                 page.wait_for_timeout(8000)
                 page.screenshot(path=DEBUG_IMG)
-                log_status("Waiting for live Aviator rounds...")
-            except Exception as nav_err:
-                log_status(f"Navigation warning: {nav_err}")
+
+            log_status("Inside Aviator lobby. Waiting for live WebSocket rounds...")
 
             # Keep alive and refresh debug screenshot every 10s
             while True:
