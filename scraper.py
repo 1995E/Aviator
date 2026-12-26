@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 CSV_FILE = "historico_aviator.csv"
 STATUS_FILE = "status.txt"
 IDS_FILE = "rondas_processadas.json"
+STATE_FILE = "ultima_sequencia.json"
 
 PHONE = os.getenv("BANTUBET_USER", "")
 PASSWORD = os.getenv("BANTUBET_PASS", "")
@@ -19,15 +20,17 @@ def atualizar_status(msg):
 
 def carregar_ids():
     if os.path.exists(IDS_FILE):
-        with open(IDS_FILE, "r") as f:
-            return set(json.load(f))
+        try:
+            with open(IDS_FILE, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except Exception:
+            return set()
     return set()
 
 def salvar_id(round_id, ids_set):
     ids_set.add(str(round_id))
-    # Mantém apenas os últimos 500 IDs na memória
     lista = list(ids_set)[-500:]
-    with open(IDS_FILE, "w") as f:
+    with open(IDS_FILE, "w", encoding="utf-8") as f:
         json.dump(lista, f)
 
 def gravar_multiplicador(valor, round_id=None):
@@ -46,28 +49,74 @@ def gravar_multiplicador(valor, round_id=None):
     df.to_csv(CSV_FILE, index=False)
     atualizar_status(f"Capturado: {valor}x (ID: {round_id or 'Visual'})")
 
+def processar_sequencia_dom(barra_atual):
+    if not barra_atual:
+        return
+
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                barra_anterior = json.load(f)
+        except Exception:
+            barra_anterior = []
+    else:
+        barra_anterior = []
+
+    if barra_atual == barra_anterior:
+        return
+
+    novos_valores = []
+    if not barra_anterior:
+        novos_valores = list(reversed(barra_atual))
+    else:
+        deslocamento = 0
+        for shift in range(1, len(barra_atual)):
+            tamanho_comparacao = len(barra_atual) - shift
+            if barra_atual[shift:] == barra_anterior[:tamanho_comparacao]:
+                deslocamento = shift
+                break
+
+        if deslocamento > 0:
+            novos_valores = list(reversed(barra_atual[:deslocamento]))
+        else:
+            novos_valores = list(reversed(barra_atual))
+
+    for val in novos_valores:
+        gravar_multiplicador(val, round_id=None)
+
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(barra_atual, f)
+
 def run():
     atualizar_status("A iniciar navegador...")
     ids_vistos = carregar_ids()
-    ultimo_dom_top = None
+    ultimo_capture_ws = 0
 
     with sync_playwright() as p:
-        # User-agent real para evitar bloqueios de bot da Bantubet
-        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
+        # Flags essenciais para rodar no Streamlit Cloud sem fechar por falta de memória
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--disable-blink-features=AutomationControlled"
+            ]
+        )
         context = browser.new_context(
             viewport={"width": 1366, "height": 768},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
         page = context.new_page()
 
-        # 1. INTERCETADOR DE WEBSOCKET (Captura exata no momento do crash)
+        # 1. INTERCETADOR DE WEBSOCKET (Captura exata por roundId)
         def on_websocket(ws):
-            if "spribe" in ws.url.lower() or "aviator" in ws.url.lower() or "smartfox" in ws.url.lower():
+            if any(k in ws.url.lower() for k in ["spribe", "aviator", "smartfox"]):
                 def on_frame(payload):
+                    nonlocal ultimo_capture_ws
                     try:
                         texto = payload.decode("utf-8", errors="ignore") if isinstance(payload, bytes) else str(payload)
-                        # Procura o padrão de fim de ronda nos pacotes JSON/SmartFox da Spribe
-                        # Exemplos comuns: "maxMultiplier":3.53 ou "crash":3.53 junto com "roundId":123456
                         match_mult = re.search(r'"(?:maxMultiplier|crash|multiplier)"\s*:\s*(\d+(?:\.\d+)?)', texto)
                         match_id = re.search(r'"(?:roundId|id)"\s*:\s*(\d{5,})', texto)
 
@@ -77,6 +126,7 @@ def run():
                             if r_id not in ids_vistos and mult >= 1.0:
                                 salvar_id(r_id, ids_vistos)
                                 gravar_multiplicador(mult, r_id)
+                                ultimo_capture_ws = time.time()
                     except Exception:
                         pass
 
@@ -85,18 +135,17 @@ def run():
         page.on("websocket", on_websocket)
 
         try:
-            atualizar_status("A abrir Bantubet...")
+            atualizar_status("A aceder à Bantubet...")
             page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
             page.screenshot(path="debug.png")
 
-            # Fechar eventuais pop-ups promocionais iniciais pressionando ESC
+            # Fechar eventuais pop-ups promocionais iniciais
             page.keyboard.press("Escape")
             page.wait_for_timeout(1000)
 
             # 2. LOGIN
             atualizar_status("A procurar botão de login...")
-            # Tenta clicar no botão Entrar no cabeçalho
             seletores_entrar = [
                 "button:has-text('Entrar')",
                 "a:has-text('Entrar')",
@@ -112,7 +161,6 @@ def run():
             page.wait_for_timeout(2000)
             page.screenshot(path="debug.png")
 
-            # Preenche telefone e senha
             inputs_visiveis = page.locator("input:visible")
             if inputs_visiveis.count() >= 2:
                 atualizar_status("A preencher credenciais...")
@@ -123,66 +171,50 @@ def run():
                 page.wait_for_timeout(6000)
                 page.screenshot(path="debug.png")
             else:
-                atualizar_status("Aviso: Campos de login não encontrados (talvez já esteja logado).")
+                atualizar_status("Aviso: Campos de login não encontrados.")
 
-            # 3. ACEDER DIRETAMENTE AO AVIATOR
-            atualizar_status("A navegar para o Aviator...")
-            # Tenta abrir diretamente pela barra de pesquisa ou menu de jogos rápidos
-            page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(6000)
+            # 3. ACEDER AO AVIATOR
+            atualizar_status("A abrir o Aviator...")
+            page.goto("https://bantubet.co.ao", wait_until="networkidle", timeout=60000)
+            page.wait_for_timeout(4000)
+
+            aviator_card = page.locator("text=Aviator").first
+            if aviator_card.is_visible():
+                aviator_card.click()
+                page.wait_for_timeout(8000)
+            else:
+                page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(8000)
+
             page.screenshot(path="debug.png")
+            atualizar_status(f"Frames abertos: {len(page.frames)} | A monitorizar rondas...")
 
-            # Se não abriu direto pelo URL, clica no ícone/imagem do Aviator na página
-            if len(page.frames) <= 1:
-                aviator_btn = page.locator("img[alt*='Aviator' i], a[href*='aviator' i], div:has-text('Aviator')").first
-                if aviator_btn.is_visible():
-                    aviator_btn.click()
-                    page.wait_for_timeout(8000)
-                    page.screenshot(path="debug.png")
-
-            atualizar_status("A aguardar rondas (WebSocket + Leitura Visual)...")
-
-            # 4. LOOP DE MONITORIZAÇÃO E FALLBACK VISUAL
+            # 4. LOOP DE MONITORIZAÇÃO CONTÍNUA
             while True:
                 page.screenshot(path="debug.png")
 
-                # Procura o iframe do jogo para leitura visual caso o WebSocket use formato binário
-                for frame in page.frames:
-                    if frame != page.main_frame and ("spribe" in frame.url.lower() or "aviator" in frame.url.lower()):
-                        try:
-                            # Seleciona especificamente os elementos da barra de histórico superior
-                            itens = frame.locator(".payouts-wrapper .payout, .bubble-multiplier").all_inner_texts()
-                            if not itens:
-                                # Fallback genérico caso a classe CSS mude
-                                todos = frame.locator("div, span").all_inner_texts()
-                                itens = [t.strip() for t in todos if re.match(r"^\d+\.\d{2}x$", t.strip())]
+                # Só usa leitura visual (DOM) se o WebSocket não tiver capturado nos últimos 10 segundos
+                if time.time() - ultimo_capture_ws > 10:
+                    for frame in page.frames:
+                        if frame != page.main_frame and any(k in frame.url.lower() for k in ["spribe", "aviator"]):
+                            try:
+                                itens = frame.locator(".payouts-wrapper .payout, .bubble-multiplier").all_inner_texts()
+                                if not itens:
+                                    todos = frame.locator("div, span").all_inner_texts()
+                                    itens = [t.strip() for t in todos if re.match(r"^\d+\.\d{2}x$", t.strip())]
 
-                            if itens:
-                                primeiro = itens[0].strip().replace("x", "")
-                                if ultimo_dom_top is None:
-                                    ultimo_dom_top = itens[:10]
-                                elif itens[:10] != ultimo_dom_top:
-                                    # Deteta deslocamento na barra
-                                    atual_lista = itens[:10]
-                                    shift = 0
-                                    for s in range(1, len(atual_lista)):
-                                        if atual_lista[s:] == ultimo_dom_top[:len(atual_lista)-s]:
-                                            shift = s
-                                            break
-                                    novos = atual_lista[:shift] if shift > 0 else [atual_lista[0]]
-                                    for val_str in reversed(novos):
-                                        val_num = float(val_str.strip().replace("x", ""))
-                                        # Só grava pelo DOM se o WebSocket já não tiver gravado nos últimos segundos
-                                        gravar_multiplicador(val_num, round_id=None)
-                                    ultimo_dom_top = atual_lista
-                        except Exception:
-                            pass
+                                if itens:
+                                    barra_numeros = [float(x.strip().replace("x", "")) for x in itens[:15]]
+                                    processar_sequencia_dom(barra_numeros)
+                            except Exception:
+                                pass
 
                 time.sleep(2)
 
         except Exception as e:
             page.screenshot(path="debug.png")
             atualizar_status(f"Erro: {str(e)}")
+            raise
         finally:
             browser.close()
 
