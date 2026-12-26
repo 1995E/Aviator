@@ -198,20 +198,33 @@ def run():
             else:
                 atualizar_status("Aviso: Campos de login não encontrados.")
 
-            # 3. ACEDER AO AVIATOR
+                        # 3. ACEDER AO AVIATOR
             atualizar_status("A abrir o Aviator...")
             
-            # Procura o botão/ícone do Aviator diretamente na página já carregada
-            aviator_card = page.locator("a[href*='aviator' i], img[alt*='Aviator' i], text=Aviator").first
-            if aviator_card.is_visible():
-                aviator_card.click()
-            else:
-                # Se não estiver visível na tela inicial, navega usando domcontentloaded (nunca networkidle)
+            clicou_aviator = False
+            seletores_aviator = [
+                "a[href*='aviator' i]",
+                "img[alt*='Aviator' i]",
+                "text=Aviator"
+            ]
+
+            for sel in seletores_aviator:
+                try:
+                    elemento = page.locator(sel).first
+                    if elemento.is_visible():
+                        elemento.click()
+                        clicou_aviator = True
+                        break
+                except Exception:
+                    continue
+
+            if not clicou_aviator:
                 page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
 
             page.wait_for_timeout(10000)
             page.screenshot(path="debug.png")
             atualizar_status(f"Frames abertos: {len(page.frames)} | A monitorizar rondas...")
+
 
             # 4. LOOP DE MONITORIZAÇÃO CONTÍNUA
             while True:
