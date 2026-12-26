@@ -44,6 +44,7 @@ def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
 
 
 def fechar_popups(page):
+    """Fecha modais promocionais e banners que bloqueiam a tela da Bantubet."""
     seletores_fechar = [
         "button[aria-label='Close' i]",
         "button[class*='close' i]",
@@ -65,63 +66,40 @@ def fechar_popups(page):
                     btn = botoes.nth(i)
                     if btn.is_visible():
                         btn.click(force=True, timeout=1000)
-                        page.wait_for_timeout(400)
+                        page.wait_for_timeout(500)
             except Exception:
                 continue
-
-
-def verificar_erro_client_config(page) -> bool:
-    try:
-        if page.locator("text=Retry limit of client config exceeded").count() > 0:
-            return True
-        for frame in page.frames:
-            if frame.locator("text=Retry limit of client config exceeded").count() > 0:
-                return True
-    except Exception:
-        pass
-    return False
 
 
 def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug):
     usuario = st.secrets.get("BANTUBET_USER", "")
     senha = st.secrets.get("BANTUBET_PASS", "")
-    proxy_server = st.secrets.get("PROXY_SERVER", "")
 
     if not usuario or not senha:
         placeholder_status.error("Configure BANTUBET_USER e BANTUBET_PASS nos Secrets do Streamlit.")
         return
 
     caminho_chromium = "/usr/bin/chromium" if os.path.exists("/usr/bin/chromium") else None
-    proxy_config = {"server": proxy_server} if proxy_server else None
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
             executable_path=caminho_chromium,
-            proxy=proxy_config,
-            args=[
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-blink-features=AutomationControlled",
-            ],
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
         )
-        context = browser.new_context(
-            viewport={"width": 1366, "height": 900},
-            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            locale="pt-PT",
-            timezone_id="Africa/Luanda",
-        )
-        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+        context = browser.new_context(viewport={"width": 1366, "height": 900})
         page = context.new_page()
 
         placeholder_status.info("1/4 - A aceder à Bantubet...")
-        page.goto("https://www.bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
+        page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
 
+        # Fecha pop-up promocional inicial (ex: Operação Dezembro)
         placeholder_status.info("2/4 - A fechar pop-ups promocionais...")
         fechar_popups(page)
         page.wait_for_timeout(1000)
 
+        # Tenta fazer login
         placeholder_status.info("3/4 - A preencher dados de login...")
         try:
             btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar'), [class*='login' i]:visible").first
@@ -138,20 +116,41 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 page.keyboard.press("Enter")
                 page.wait_for_timeout(5000)
                 fechar_popups(page)
+            else:
+                placeholder_status.warning("Campos de login não apareceram. A tentar abrir o jogo diretamente...")
         except Exception as e:
             placeholder_status.warning(f"Aviso no login: {e}")
 
+        # Tenta abrir o jogo Aviator
         placeholder_status.info("4/4 - A abrir o jogo Aviator...")
-        page.goto("https://www.bantubet.co.ao/pt/casino/game-view/806666/aviator", wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(6000)
+        abriu = False
+        for seletor in [
+            "a[href*='aviator' i]",
+            "img[alt*='Aviator' i]",
+            "span:has-text('Aviator')",
+            "div:has-text('Aviator')",
+        ]:
+            try:
+                el = page.locator(seletor).first
+                if el.is_visible():
+                    el.click(force=True)
+                    abriu = True
+                    page.wait_for_timeout(4000)
+                    break
+            except Exception:
+                continue
+
+        if not abriu:
+            page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(5000)
+
         fechar_popups(page)
 
         ciclo = 0
-        tentativas_recuperacao = 0
-
         while True:
             ciclo += 1
             try:
+                # Fecha qualquer pop-up tardio que apareça nos primeiros ciclos
                 if ciclo <= 3:
                     fechar_popups(page)
 
@@ -162,24 +161,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                             frame_jogo = frame
                             break
 
-                if not frame_jogo and verificar_erro_client_config(page):
-                    if tentativas_recuperacao < 3:
-                        tentativas_recuperacao += 1
-                        placeholder_status.warning(
-                            f"Erro 'Retry limit of client config exceeded' detetado. A reiniciar sessão ({tentativas_recuperacao}/3)..."
-                        )
-                        card_lateral = page.locator("img[alt*='Aviator' i], a[href*='aviator' i]").first
-                        if card_lateral.is_visible():
-                            card_lateral.click(force=True)
-                        else:
-                            page.goto("https://www.bantubet.co.ao/pt/casino/game-view/806666/aviator", wait_until="domcontentloaded")
-                        page.wait_for_timeout(7000)
-                        continue
-                    else:
-                        placeholder_status.error(
-                            "Bloqueio de IP da Spribe ('Retry limit of client config exceeded!'): execute localmente no seu Mac ou configure PROXY_SERVER nos Secrets."
-                        )
-
+                # Atualiza o diagnóstico visual a cada 5 ciclos
                 if ciclo == 1 or ciclo % 5 == 0:
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
@@ -187,7 +169,6 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                         st.image("debug.png", caption="Ecrã atual do navegador no servidor", use_container_width=True)
 
                 if frame_jogo:
-                    tentativas_recuperacao = 0
                     placeholder_status.success("Conectado ao Aviator! A registar rondas em tempo real...")
                     textos = frame_jogo.locator(".payouts-wrapper .payout").all_inner_texts()
                     valores_atuais = []
@@ -220,10 +201,43 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                 key=f"dl_{ciclo}_{len(st.session_state.dados)}",
                             )
-                elif not verificar_erro_client_config(page):
-                    placeholder_status.warning(f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo}).")
+                else:
+                    placeholder_status.warning(
+                        f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo})."
+                    )
 
                 time.sleep(2)
 
             except Exception as e:
                 placeholder_status.error(f"Erro durante a leitura: {e}")
+                time.sleep(3)
+
+
+col1, col2, col3 = st.columns([1, 1, 2])
+with col1:
+    iniciar = st.button("Iniciar Captura", type="primary")
+with col2:
+    placeholder_download = st.empty()
+    placeholder_download.download_button(
+        label=f"Baixar Excel ({len(st.session_state.dados)} registos)",
+        data=gerar_excel_bytes(st.session_state.dados),
+        file_name="historico_aviator.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="dl_inicial",
+    )
+with col3:
+    placeholder_metrica = st.empty()
+    placeholder_metrica.metric("Rondas Capturadas", len(st.session_state.dados))
+
+placeholder_status = st.empty()
+placeholder_tabela = st.empty()
+
+if st.session_state.dados:
+    placeholder_tabela.dataframe(pd.DataFrame(st.session_state.dados).iloc[::-1], use_container_width=True)
+
+with st.expander("Diagnóstico Visual do Servidor (Ecrã do Navegador)", expanded=True):
+    placeholder_debug = st.empty()
+
+if iniciar:
+    iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug)
+
