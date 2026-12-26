@@ -44,7 +44,6 @@ def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
 
 
 def fechar_popups(page):
-    """Fecha modais promocionais e banners que bloqueiam a tela da Bantubet."""
     seletores_fechar = [
         "button[aria-label='Close' i]",
         "button[class*='close' i]",
@@ -72,7 +71,6 @@ def fechar_popups(page):
 
 
 def verificar_erro_client_config(page) -> bool:
-    """Verifica se o erro 'Retry limit of client config exceeded' apareceu na página ou nos iframes."""
     try:
         if page.locator("text=Retry limit of client config exceeded").count() > 0:
             return True
@@ -168,7 +166,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                     if tentativas_recuperacao < 3:
                         tentativas_recuperacao += 1
                         placeholder_status.warning(
-                            f"Erro 'Retry limit of client config exceeded' detetado. A reiniciar sessão do jogo ({tentativas_recuperacao}/3)..."
+                            f"Erro 'Retry limit of client config exceeded' detetado. A reiniciar sessão ({tentativas_recuperacao}/3)..."
                         )
                         card_lateral = page.locator("img[alt*='Aviator' i], a[href*='aviator' i]").first
                         if card_lateral.is_visible():
@@ -179,8 +177,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                         continue
                     else:
                         placeholder_status.error(
-                            "Bloqueio de IP da Spribe ('Retry limit of client config exceeded!'): o provedor do jogo bloqueou o IP deste servidor cloud. "
-                            "Execute este script localmente no seu computador (com IP de Angola) ou configure um proxy angolano em PROXY_SERVER nos Secrets."
+                            "Bloqueio de IP da Spribe ('Retry limit of client config exceeded!'): execute localmente no seu Mac ou configure PROXY_SERVER nos Secrets."
                         )
 
                 if ciclo == 1 or ciclo % 5 == 0:
@@ -223,3 +220,10 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                 key=f"dl_{ciclo}_{len(st.session_state.dados)}",
                             )
+                elif not verificar_erro_client_config(page):
+                    placeholder_status.warning(f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo}).")
+
+                time.sleep(2)
+
+            except Exception as e:
+                placeholder_status.error(f"Erro durante a leitura: {e}")
