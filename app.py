@@ -38,7 +38,11 @@ def detectar_novos_valores(anterior: list[float], atual: list[float]) -> list[fl
 
 
 def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
-    df = pd.DataFrame(lista_dados) if lista_dados else pd.DataFrame(columns=["Data", "Hora", "Multiplicador"])
+    df = (
+        pd.DataFrame(lista_dados)
+        if lista_dados
+        else pd.DataFrame(columns=["Data", "Hora", "Multiplicador"])
+    )
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Historico")
@@ -102,7 +106,6 @@ def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) 
             campo_pass.fill(str(senha))
             page.keyboard.press("Enter")
 
-            # Aguarda até 15s pela confirmação de sessão (saldo em Kz ou desaparecimento do botão Entrar)
             for _ in range(15):
                 page.wait_for_timeout(1000)
                 if page.locator("text=/\\d+\\s*Kz/i").count() > 0 or not btn_entrar.is_visible():
@@ -119,7 +122,13 @@ def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) 
         return False
 
 
-def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug):
+def iniciar_robo(
+    placeholder_status,
+    placeholder_metrica,
+    placeholder_tabela,
+    placeholder_download,
+    placeholder_debug,
+):
     usuario = st.secrets.get("BANTUBET_USER", "")
     senha = st.secrets.get("BANTUBET_PASS", "")
     proxy_server = st.secrets.get("PROXY_SERVER", "")
@@ -147,7 +156,6 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
             launch_kwargs["executable_path"] = caminho_chromium
             browser = p.chromium.launch(**launch_kwargs)
         else:
-            # No Mac, usa o Google Chrome real instalado para evitar bloqueio de client-config
             try:
                 browser = p.chromium.launch(channel="chrome", **launch_kwargs)
             except Exception:
@@ -168,10 +176,8 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
         )
         page = context.new_page()
 
-        # Passo 1-3: Faz login primeiro na homepage para gerar token de sessão válido
         realizar_login_homepage(page, usuario, senha, placeholder_status)
 
-        # Passo 4: Só agora navega para o Aviator com a sessão já autenticada
         placeholder_status.info("4/4 - Sessão iniciada! A abrir o jogo Aviator...")
         page.goto(AVIATOR_URL, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(5000)
@@ -184,7 +190,6 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 if ciclo <= 3:
                     fechar_popups(page)
 
-                # Verifica se o erro 'Retry limit of client config exceeded!' apareceu
                 erro_config = False
                 for frame in page.frames:
                     try:
@@ -200,7 +205,9 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                     )
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
-                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}")
+                        st.caption(
+                            f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}"
+                        )
                         st.image("debug.png", caption="Ecrã atual do navegador", use_container_width=True)
 
                     time.sleep(8)
@@ -216,11 +223,12 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                             frame_jogo = frame
                             break
 
-                # Atualiza o diagnóstico visual a cada 5 ciclos
                 if ciclo == 1 or ciclo % 5 == 0:
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
-                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}")
+                        st.caption(
+                            f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}"
+                        )
                         st.image("debug.png", caption="Ecrã atual do navegador", use_container_width=True)
 
                 if frame_jogo:
@@ -237,7 +245,13 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                         if novos:
                             agora = datetime.now()
                             for valor in novos:
-                                st.session_state.dados.append({
-                                    "Data": agora.strftime("%Y-%m-%d"),
-                                    "Hora": agora.strftime("%H:%M:%S"),
-                                })
+                                st.session_state.dados.append(
+                                    {
+                                        "Data": agora.strftime("%Y-%m-%d"),
+                                        "Hora": agora.strftime("%H:%M:%S"),
+                                        "Multiplicador": valor,
+                                    }
+                                )
+                            st.session_state.historico_anterior = valores_atuais
+
+                            df_atual = pd.DataFrame(st.session_state.dados)
