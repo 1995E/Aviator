@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import time
 import pandas as pd
 import streamlit as st
@@ -7,16 +9,49 @@ st.set_page_config(page_title="Aviator Round History", layout="wide")
 st.title("Aviator Live Round History Tracker")
 
 CSV_FILE = "rounds.csv"
+SCRAPER_SCRIPT = "scraper.py"
 
-# Auto-refresh toggle in sidebar
+# Initialize process state so it survives Streamlit reruns
+if "scraper_process" not in st.session_state:
+    st.session_state.scraper_process = None
+
+
+def is_scraper_running():
+    proc = st.session_state.scraper_process
+    return proc is not None and proc.poll() is None
+
+
+# --- Sidebar Controls ---
+st.sidebar.header("Scraper Controls")
+
+if not is_scraper_running():
+    if st.sidebar.button("▶️ Start Scraper", use_container_width=True):
+        # Launches scraper.py using the exact same Python environment
+        st.session_state.scraper_process = subprocess.Popen(
+            [sys.executable, SCRAPER_SCRIPT]
+        )
+        st.rerun()
+else:
+    st.sidebar.success("🟢 Scraper is running")
+    if st.sidebar.button("⏹️ Stop Scraper", use_container_width=True):
+        st.session_state.scraper_process.terminate()
+        st.session_state.scraper_process = None
+        st.rerun()
+
+st.sidebar.divider()
 auto_refresh = st.sidebar.checkbox("Auto-refresh every 5 seconds", value=True)
-if st.sidebar.button("Clear History"):
+
+if st.sidebar.button("🗑️ Clear History", use_container_width=True):
     if os.path.exists(CSV_FILE):
         os.remove(CSV_FILE)
         st.rerun()
 
+# --- Main Dashboard ---
 if os.path.exists(CSV_FILE):
-    df = pd.read_csv(CSV_FILE)
+    try:
+        df = pd.read_csv(CSV_FILE)
+    except pd.errors.EmptyDataError:
+        df = pd.DataFrame()
 
     if not df.empty:
         # Remove duplicate consecutive captures of the same round
@@ -42,14 +77,12 @@ if os.path.exists(CSV_FILE):
         st.dataframe(df, use_container_width=True)
     else:
         st.info(
-            "CSV file created. Waiting for the current Aviator round to finish..."
+            "CSV file initialized. Log into Bantubet in the popup browser and wait for a round to finish..."
         )
 else:
-    st.warning(
-        "No data found yet. Make sure `python scraper.py` is running in a separate terminal."
-    )
+    st.warning("Click **Start Scraper** in the sidebar to launch the browser.")
 
+# Auto-refresh loop
 if auto_refresh:
     time.sleep(5)
     st.rerun()
-
