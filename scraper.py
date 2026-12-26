@@ -200,17 +200,16 @@ def run():
 
             # 3. ACEDER AO AVIATOR
             atualizar_status("A abrir o Aviator...")
-            page.goto("https://bantubet.co.ao", wait_until="networkidle", timeout=60000)
-            page.wait_for_timeout(4000)
-
-            aviator_card = page.locator("text=Aviator").first
+            
+            # Procura o botão/ícone do Aviator diretamente na página já carregada
+            aviator_card = page.locator("a[href*='aviator' i], img[alt*='Aviator' i], text=Aviator").first
             if aviator_card.is_visible():
                 aviator_card.click()
-                page.wait_for_timeout(8000)
             else:
+                # Se não estiver visível na tela inicial, navega usando domcontentloaded (nunca networkidle)
                 page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_timeout(8000)
 
+            page.wait_for_timeout(10000)
             page.screenshot(path="debug.png")
             atualizar_status(f"Frames abertos: {len(page.frames)} | A monitorizar rondas...")
 
