@@ -90,6 +90,16 @@ def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) 
         return False
 
 
+def verificar_erro_config(page) -> bool:
+    for f in page.frames:
+        try:
+            if "Retry limit of client config exceeded" in f.inner_text("body", timeout=800):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug):
     usuario = st.secrets.get("BANTUBET_USER", "")
     senha = st.secrets.get("BANTUBET_PASS", "")
@@ -131,12 +141,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 if ciclo <= 3:
                     fechar_popups(page)
 
-                erro_config = any("Retry limit of client config exceeded" in f.inner_text("body", timeout=800) for f in page.frames if True)
-            except Exception:
-                erro_config = False
-
-            try:
-                if erro_config:
+                if verificar_erro_config(page):
                     placeholder_status.error("Erro 'Retry limit of client config exceeded!' detectado. A renovar sessão...")
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
@@ -192,4 +197,3 @@ with col3:
 
 placeholder_status = st.empty()
 placeholder_tabela = st.empty()
-if st.session_state.dados:
