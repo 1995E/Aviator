@@ -28,21 +28,15 @@ def detectar_novos_valores(anterior: list[float], atual: list[float]) -> list[fl
         return [atual[0]] if atual else []
     if atual == anterior:
         return []
-
     max_k = min(len(atual), len(anterior))
     for k in range(max_k, 0, -1):
         if atual[k:] == anterior[: len(anterior) - k]:
             return list(reversed(atual[:k]))
-
     return [atual[0]]
 
 
 def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
-    df = (
-        pd.DataFrame(lista_dados)
-        if lista_dados
-        else pd.DataFrame(columns=["Data", "Hora", "Multiplicador"])
-    )
+    df = pd.DataFrame(lista_dados) if lista_dados else pd.DataFrame(columns=["Data", "Hora", "Multiplicador"])
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Historico")
@@ -50,7 +44,6 @@ def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
 
 
 def fechar_popups(page):
-    """Fecha modais promocionais e banners que bloqueiam a tela da Bantubet."""
     seletores_fechar = [
         "button[aria-label='Close' i]",
         "button[class*='close' i]",
@@ -64,7 +57,6 @@ def fechar_popups(page):
             page.keyboard.press("Escape")
         except Exception:
             pass
-
         for seletor in seletores_fechar:
             try:
                 botoes = page.locator(seletor)
@@ -78,7 +70,6 @@ def fechar_popups(page):
 
 
 def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) -> bool:
-    """Acede à página inicial da Bantubet, faz login e aguarda a sessão autenticar."""
     placeholder_status.info("1/4 - A aceder à página inicial da Bantubet...")
     page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(4000)
@@ -89,28 +80,22 @@ def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) 
 
     placeholder_status.info("3/4 - A iniciar sessão na página inicial...")
     try:
-        btn_entrar = page.locator(
-            "button:has-text('Entrar'), a:has-text('Entrar'), [class*='login' i]:visible"
-        ).first
+        btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar'), [class*='login' i]:visible").first
         if btn_entrar.is_visible(timeout=5000):
             btn_entrar.click(force=True)
             page.wait_for_timeout(2000)
 
-        campo_user = page.locator(
-            "input[type='text']:visible, input[type='tel']:visible, input[name*='user' i]:visible"
-        ).first
+        campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible, input[name*='user' i]:visible").first
         campo_pass = page.locator("input[type='password']:visible").first
 
         if campo_user.is_visible(timeout=5000) and campo_pass.is_visible(timeout=5000):
             campo_user.fill(str(usuario))
             campo_pass.fill(str(senha))
             page.keyboard.press("Enter")
-
             for _ in range(15):
                 page.wait_for_timeout(1000)
                 if page.locator("text=/\\d+\\s*Kz/i").count() > 0 or not btn_entrar.is_visible():
                     break
-
             page.wait_for_timeout(2000)
             fechar_popups(page)
             return True
@@ -122,13 +107,7 @@ def realizar_login_homepage(page, usuario: str, senha: str, placeholder_status) 
         return False
 
 
-def iniciar_robo(
-    placeholder_status,
-    placeholder_metrica,
-    placeholder_tabela,
-    placeholder_download,
-    placeholder_debug,
-):
+def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug):
     usuario = st.secrets.get("BANTUBET_USER", "")
     senha = st.secrets.get("BANTUBET_PASS", "")
     proxy_server = st.secrets.get("PROXY_SERVER", "")
@@ -143,11 +122,7 @@ def iniciar_robo(
     with sync_playwright() as p:
         launch_kwargs = {
             "headless": True if is_cloud else False,
-            "args": [
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-blink-features=AutomationControlled",
-            ],
+            "args": ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
         }
         if proxy_server:
             launch_kwargs["proxy"] = {"server": proxy_server}
@@ -165,15 +140,9 @@ def iniciar_robo(
             viewport={"width": 1366, "height": 900},
             locale="pt-PT",
             timezone_id="Africa/Luanda",
-            user_agent=(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/122.0.0.0 Safari/537.36"
-            ),
+            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         )
-        context.add_init_script(
-            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
-        )
+        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
         page = context.new_page()
 
         realizar_login_homepage(page, usuario, senha, placeholder_status)
@@ -200,16 +169,11 @@ def iniciar_robo(
                         pass
 
                 if erro_config:
-                    placeholder_status.error(
-                        "Erro 'Retry limit of client config exceeded!' detectado. A renovar sessão na página inicial..."
-                    )
+                    placeholder_status.error("Erro 'Retry limit of client config exceeded!' detectado. A renovar sessão...")
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
-                        st.caption(
-                            f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}"
-                        )
+                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}")
                         st.image("debug.png", caption="Ecrã atual do navegador", use_container_width=True)
-
                     time.sleep(8)
                     realizar_login_homepage(page, usuario, senha, placeholder_status)
                     page.goto(AVIATOR_URL, wait_until="domcontentloaded", timeout=60000)
@@ -226,9 +190,7 @@ def iniciar_robo(
                 if ciclo == 1 or ciclo % 5 == 0:
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
-                        st.caption(
-                            f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}"
-                        )
+                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}")
                         st.image("debug.png", caption="Ecrã atual do navegador", use_container_width=True)
 
                 if frame_jogo:
@@ -245,13 +207,20 @@ def iniciar_robo(
                         if novos:
                             agora = datetime.now()
                             for valor in novos:
-                                st.session_state.dados.append(
-                                    {
-                                        "Data": agora.strftime("%Y-%m-%d"),
-                                        "Hora": agora.strftime("%H:%M:%S"),
-                                        "Multiplicador": valor,
-                                    }
-                                )
+                                st.session_state.dados.append({
+                                    "Data": agora.strftime("%Y-%m-%d"),
+                                    "Hora": agora.strftime("%H:%M:%S"),
+                                    "Multiplicador": valor,
+                                })
                             st.session_state.historico_anterior = valores_atuais
 
                             df_atual = pd.DataFrame(st.session_state.dados)
+                            df_atual.to_excel(ARQUIVO_LOCAL, index=False)
+
+                            placeholder_metrica.metric("Rondas Capturadas", len(st.session_state.dados), f"Última: {novos[-1]}x")
+                            placeholder_tabela.dataframe(df_atual.iloc[::-1], use_container_width=True)
+                            placeholder_download.download_button(
+                                label=f"Baixar Excel ({len(st.session_state.dados)} registos)",
+                                data=gerar_excel_bytes(st.session_state.dados),
+                                file_name="historico_aviator.xlsx",
+                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
