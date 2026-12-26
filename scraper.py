@@ -25,8 +25,6 @@ def save_rounds(multipliers):
         except json.JSONDecodeError:
             data = []
 
-    # The top bar shows newest rounds from left to right.
-    # Check if the newest multiplier on screen differs from our latest saved entry.
     newest_on_screen = float(multipliers[0])
     if not data or data[0]["multiplier"] != newest_on_screen:
         entry = {
@@ -51,53 +49,71 @@ def run_scraper(username, password):
         )
         page = context.new_page()
 
-        # Monitor WebSockets specifically for the af-south-1 Spribe server
         def on_websocket(ws):
             if "spribegaming.com" in ws.url:
                 update_status(f"Connected to Spribe WS: {ws.url}")
 
         page.on("websocket", on_websocket)
 
-        # 1. Go to Bantubet Games / Aviator URL
+        # 1. Open Bantubet
         update_status("Opening Bantubet...")
         page.goto("https://bantubet.co.ao", timeout=60000, wait_until="domcontentloaded")
         page.wait_for_timeout(4000)
-        page.screenshot(path=DEBUG_IMG)
 
-        # 2. Attempt Login if login fields/button appear
+        # 2. Automated Login targeting the modal inputs explicitly
         try:
-            # Look for 'Entrar' button if modal isn't already open
-            entrar_btn = page.locator("button:has-text('Entrar'), a:has-text('Entrar'), .login-btn").first
-            if entrar_btn.is_visible(timeout=3000):
-                entrar_btn.click()
-                page.wait_for_timeout(1500)
+            # Open modal if not already visible
+            pass_input = page.locator("input[type='password']:visible").first
+            if not pass_input.is_visible(timeout=2000):
+                entrar_header = page.locator("button:has-text('ENTRAR'), a:has-text('ENTRAR')").first
+                if entrar_header.is_visible(timeout=3000):
+                    entrar_header.click()
+                    page.wait_for_timeout(1500)
 
-            # Fill username/phone and password if visible
-            user_input = page.locator("input[name='username'], input[name='login'], input[type='tel'], input[type='text']").first
-            pass_input = page.locator("input[type='password']").first
+            pass_input = page.locator("input[type='password']:visible").first
+            # Target visible phone/username input inside the login form/modal
+            user_input = page.locator(
+                "input[placeholder*='telefone' i]:visible, "
+                "input[placeholder*='Número' i]:visible, "
+                "form:has(input[type='password']) input:not([type='password']):not([type='checkbox']):not([type='hidden']):visible"
+            ).first
 
-            if user_input.is_visible(timeout=3000) and username:
-                update_status("Entering credentials...")
-                user_input.fill(username)
-                pass_input.fill(password)
-                page.locator("button[type='submit'], button:has-text('Entrar')").last.click()
-                page.wait_for_timeout(5000)
+            if pass_input.is_visible(timeout=4000) and username:
+                update_status("Filling phone number and password...")
+                user_input.click()
+                user_input.fill(str(username).strip())
+                page.wait_for_timeout(500)
+
+                pass_input.click()
+                pass_input.fill(str(password).strip())
+                page.wait_for_timeout(500)
+
                 page.screenshot(path=DEBUG_IMG)
-        except Exception as e:
-            update_status(f"Login check note: {str(e)[:60]}")
 
-        # 3. Click Aviator game tile if we are still on the lobby page
-        try:
-            aviator_card = page.locator("text=Aviator, img[alt*='Aviator' i], [href*='aviator' i]").first
-            if aviator_card.is_visible(timeout=4000):
-                update_status("Clicking Aviator game...")
-                aviator_card.click()
+                # Click the green ENTRAR submit button inside the modal
+                submit_btn = page.locator("form:has(input[type='password']) button:has-text('ENTRAR'), button[type='submit']:visible").last
+                submit_btn.click()
+                update_status("Submitted login, waiting for session...")
                 page.wait_for_timeout(6000)
                 page.screenshot(path=DEBUG_IMG)
-        except Exception:
-            pass
+        except Exception as e:
+            update_status(f"Login error: {str(e)[:80]}")
+            page.screenshot(path=DEBUG_IMG)
 
-        # 4. Main polling loop for the Spribe iframe
+        # 3. Navigate directly to Aviator or click the AVIATOR nav item
+        try:
+            update_status("Opening Aviator game...")
+            aviator_link = page.locator("a:has-text('AVIATOR'), [href*='aviator' i]").first
+            if aviator_link.is_visible(timeout=4000):
+                aviator_link.click()
+            else:
+                page.goto("https://games.bantubet.co.ao", timeout=60000, wait_until="domcontentloaded")
+            page.wait_for_timeout(7000)
+            page.screenshot(path=DEBUG_IMG)
+        except Exception as e:
+            update_status(f"Navigation note: {str(e)[:60]}")
+
+        # 4. Poll the Spribe iframe for round multipliers
         update_status("Searching for Spribe Aviator iframe...")
         loop_count = 0
         while True:
@@ -113,10 +129,8 @@ def run_scraper(username, password):
 
             if target_frame:
                 try:
-                    # Extract multipliers from the top history bar (e.g. '6.82x', '1.00x')
                     raw_texts = target_frame.locator(".payouts-block .payout, .result-history .payout, app-payouts-block div").all_inner_texts()
-                    
-                    # Fallback: regex scan on the top bar text if class names are obfuscated
+
                     if not raw_texts:
                         body_text = target_frame.locator("body").inner_text(timeout=2000)
                         raw_texts = re.findall(r"\b\d+\.\d{2}x\b", body_text)
@@ -131,12 +145,11 @@ def run_scraper(username, password):
                         save_rounds(multipliers)
                         update_status(f"Live! Latest: {multipliers[0]}x | Bar: {', '.join(multipliers[:5])}")
                     else:
-                        update_status("In Spribe frame, waiting for history bar to render...")
+                        update_status("In Spribe frame, waiting for history bar...")
                 except Exception as e:
                     update_status(f"Reading frame: {str(e)[:60]}")
             else:
-                # List active frame URLs in status to help diagnose redirects/geo-blocks
-                frame_urls = [f.url[:35] for f in page.frames if f.url != "about:blank"]
+                frame_urls = [f.url[:40] for f in page.frames if f.url != "about:blank"]
                 update_status(f"Waiting for Spribe iframe... Active frames: {frame_urls}")
 
             time.sleep(3)
