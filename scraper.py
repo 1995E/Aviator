@@ -89,35 +89,50 @@ def run_scraper():
         page.wait_for_timeout(5000)
         page.screenshot(path=DEBUG_IMG)
 
-        # 1. Automated Login
+                # 1. Automated Login
         if username and password:
             try:
-                # Open login modal
                 page.get_by_text("ENTRAR", exact=True).first.click(
                     timeout=5000
                 )
-                page.wait_for_timeout(1500)
+                page.wait_for_timeout(2000)
 
-                # Fill phone number using its visible placeholder
-                phone_input = page.get_by_placeholder(
-                    "Número de telefone", exact=False
-                ).first
+                # Target the text/number input directly inside the login form
+                # Grab all visible inputs in the modal and fill the first one (phone) and second one (password)
+                modal_inputs = page.locator(
+                    "input:not([type='hidden']):not([type='checkbox'])"
+                )
+
+                phone_input = modal_inputs.nth(0)
                 phone_input.click()
-                phone_input.fill(username)
+                phone_input.fill("")  # Clear any pre-filled text
+                page.keyboard.type(
+                    str(username), delay=50
+                )  # Simulate real typing so React/Vue registers it
 
-                # Fill password
                 pass_input = page.locator("input[type='password']").first
                 pass_input.click()
-                pass_input.fill(password)
-                page.wait_for_timeout(500)
+                pass_input.fill("")
+                page.keyboard.type(str(password), delay=50)
 
-                # Click the green submit button inside the modal
+                page.wait_for_timeout(1000)
+                page.screenshot(path=DEBUG_IMG)
+
+                # Click the green ENTRAR submit button inside the modal
                 page.locator("button:has-text('ENTRAR')").last.click()
-                page.wait_for_timeout(6000)
+                page.wait_for_timeout(7000)
                 page.screenshot(path=DEBUG_IMG)
             except Exception as e:
-                print(f"Login step error: {e}")
+                with open("login_error.txt", "w") as err_f:
+                    err_f.write(str(e))
+        else:
+            with open("login_error.txt", "w") as err_f:
+                err_f.write(
+                    f"Missing credentials: USER={bool(username)}, PASS={bool(password)}"
+                )
 
+
+        
         # 2. Navigate directly to Aviator
         try:
             # Click Aviator in the top/lobby menu
