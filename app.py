@@ -87,14 +87,10 @@ else:
 
 # --- Debug Preview ---
 with st.expander("🖥️ Live Headless Browser View (Debug)", expanded=True):
-    if os.path.exists(DEBUG_IMG):
-        st.image(
-            DEBUG_IMG,
-            caption="Current headless browser screen",
-            use_container_width=True,
-        )
-    else:
-        st.info("Waiting for first browser screenshot...")
+    if os.path.exists("status.txt"):
+    with open("status.txt") as f:
+        st.caption(f"Scraper Status: **{f.read()}**")
+
 
 # Auto-refresh loop
 if auto_refresh:
