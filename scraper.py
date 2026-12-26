@@ -8,8 +8,8 @@ import time
 from playwright.sync_api import sync_playwright
 
 CSV_FILE = "rounds.csv"
+DEBUG_IMG = "debug.png"
 
-# Ensure Playwright Chromium binary is installed on Streamlit Cloud
 subprocess.run(
     [sys.executable, "-m", "playwright", "install", "chromium"], check=False
 )
@@ -66,32 +66,61 @@ def run_scraper():
     password = os.environ.get("BANTUBET_PASS", "")
 
     with sync_playwright() as p:
-        # Must be headless=True on Streamlit Cloud
         browser = p.chromium.launch(
-            headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"]
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-blink-features=AutomationControlled",
+            ],
         )
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        context = browser.new_context(
+            viewport={"width": 1280, "height": 800},
+            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        )
         page = context.new_page()
         page.on("websocket", on_websocket)
 
-        page.goto("https://bantubet.co.ao", timeout=60000)
+        page.goto(
+            "https://bantubet.co.ao",
+            wait_until="domcontentloaded",
+            timeout=60000,
+        )
+        page.wait_for_timeout(5000)
+        page.screenshot(path=DEBUG_IMG)
 
-        # Automated login if credentials are set in Streamlit Secrets
+        # 1. Automated Login
         if username and password:
-            # Adjust selectors below to match Bantubet's login form
-            page.get_by_text("Entrar").first.click()
-            page.locator("input[type='text'], input[type='tel']").first.fill(
-                username
-            )
-            page.locator("input[type='password']").first.fill(password)
-            page.locator("button[type='submit']").first.click()
-            page.wait_for_timeout(5000)
+            try:
+                page.get_by_text("Entrar", exact=False).first.click(
+                    timeout=5000
+                )
+                page.wait_for_timeout(2000)
+                page.locator(
+                    "input[type='text'], input[type='tel']"
+                ).first.fill(username)
+                page.locator("input[type='password']").first.fill(password)
+                page.locator("button[type='submit']").first.click()
+                page.wait_for_timeout(6000)
+                page.screenshot(path=DEBUG_IMG)
+            except Exception as e:
+                print(f"Login step error: {e}")
 
-        # Navigate directly to Aviator
-        page.goto("https://bantubet.co.ao", timeout=60000)
+        # 2. Click on Aviator in the menu/lobby
+        try:
+            page.get_by_text("Aviator", exact=False).first.click(timeout=10000)
+            page.wait_for_timeout(8000)
+            page.screenshot(path=DEBUG_IMG)
+        except Exception as e:
+            print(f"Aviator navigation error: {e}")
 
+        # Keep running and update debug screenshot periodically
         while True:
-            time.sleep(1)
+            time.sleep(10)
+            try:
+                page.screenshot(path=DEBUG_IMG)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
