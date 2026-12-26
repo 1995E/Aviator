@@ -92,19 +92,41 @@ def run_scraper():
         # 1. Automated Login
         if username and password:
             try:
-                page.get_by_text("Entrar", exact=False).first.click(
+                # Open login modal
+                page.get_by_text("ENTRAR", exact=True).first.click(
                     timeout=5000
                 )
-                page.wait_for_timeout(2000)
-                page.locator(
-                    "input[type='text'], input[type='tel']"
-                ).first.fill(username)
-                page.locator("input[type='password']").first.fill(password)
-                page.locator("button[type='submit']").first.click()
+                page.wait_for_timeout(1500)
+
+                # Fill phone number using its visible placeholder
+                phone_input = page.get_by_placeholder(
+                    "Número de telefone", exact=False
+                ).first
+                phone_input.click()
+                phone_input.fill(username)
+
+                # Fill password
+                pass_input = page.locator("input[type='password']").first
+                pass_input.click()
+                pass_input.fill(password)
+                page.wait_for_timeout(500)
+
+                # Click the green submit button inside the modal
+                page.locator("button:has-text('ENTRAR')").last.click()
                 page.wait_for_timeout(6000)
                 page.screenshot(path=DEBUG_IMG)
             except Exception as e:
                 print(f"Login step error: {e}")
+
+        # 2. Navigate directly to Aviator
+        try:
+            # Click Aviator in the top/lobby menu
+            page.get_by_text("Aviator", exact=False).first.click(timeout=10000)
+            page.wait_for_timeout(8000)
+            page.screenshot(path=DEBUG_IMG)
+        except Exception as e:
+            print(f"Aviator navigation error: {e}")
+
 
         # 2. Click on Aviator in the menu/lobby
         try:
