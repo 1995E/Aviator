@@ -18,6 +18,16 @@ st.session_state.scraper_process = subprocess.Popen(
     [sys.executable, SCRAPER_SCRIPT], env=env
 )
 
+with st.expander("🖥️ Live Headless Browser View (Debug)", expanded=True):
+    if os.path.exists("debug.png"):
+        st.image(
+            "debug.png",
+            caption="Current headless browser screen",
+            use_container_width=True,
+        )
+    else:
+        st.info("Waiting for first browser screenshot...")
+
 CSV_FILE = "rounds.csv"
 SCRAPER_SCRIPT = "scraper.py"
 
