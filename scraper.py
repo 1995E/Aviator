@@ -1,160 +1,122 @@
-import json
+import time
 import os
 import re
-import time
+import pandas as pd
 from datetime import datetime
 from playwright.sync_api import sync_playwright
 
-HISTORY_FILE = "history.json"
+CSV_FILE = "historico_aviator.csv"
 STATUS_FILE = "status.txt"
-DEBUG_IMG = "debug.png"
 
-def update_status(msg):
-    with open(STATUS_FILE, "w") as f:
+# Credenciais via variáveis de ambiente ou Streamlit Secrets
+PHONE = os.getenv("BANTUBET_USER", "SEU_TELEFONE_AQUI")
+PASSWORD = os.getenv("BANTUBET_PASS", "SUA_SENHA_AQUI")
+
+def atualizar_status(msg):
+    with open(STATUS_FILE, "w", encoding="utf-8") as f:
         f.write(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
-def save_rounds(multipliers):
-    if not multipliers:
+def salvar_novos_multiplicadores(lista_atual):
+    if not lista_atual:
         return
 
-    data = []
-    if os.path.exists(HISTORY_FILE):
-        try:
-            with open(HISTORY_FILE, "r") as f:
-                data = json.load(f)
-        except json.JSONDecodeError:
-            data = []
+    # O primeiro elemento da barra à esquerda é sempre a última ronda que acabou de encerrar
+    ultimo_valor = lista_atual[0]
 
-    newest_on_screen = float(multipliers[0])
-    if not data or data[0]["multiplier"] != newest_on_screen:
-        entry = {
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "multiplier": newest_on_screen,
-            "recent_bar": ", ".join([f"{m}x" for m in multipliers[:10]])
-        }
-        data.insert(0, entry)
-        with open(HISTORY_FILE, "w") as f:
-            json.dump(data[:500], f, indent=2)
+    if os.path.exists(CSV_FILE):
+        df = pd.read_csv(CSV_FILE)
+        # Evita gravar duplicados seguidos caso não tenha havido nova ronda
+        if not df.empty and df.iloc[0]["Multiplicador"] == ultimo_valor:
+            return
+    else:
+        df = pd.DataFrame(columns=["Data_Hora", "Multiplicador"])
 
-def run_scraper(username, password):
-    update_status("Launching Chromium...")
+    novo_registo = pd.DataFrame([{
+        "Data_Hora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Multiplicador": ultimo_valor
+    }])
+
+    df = pd.concat([novo_registo, df], ignore_index=True)
+    df.to_csv(CSV_FILE, index=False)
+
+def run():
+    atualizar_status("A iniciar navegador...")
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"]
-        )
-        context = browser.new_context(
-            viewport={"width": 1280, "height": 800},
-            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15"
-        )
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        context = browser.new_context(viewport={"width": 1366, "height": 768})
         page = context.new_page()
 
-        def on_websocket(ws):
-            if "spribegaming.com" in ws.url:
-                update_status(f"Connected to Spribe WS: {ws.url}")
-
-        page.on("websocket", on_websocket)
-
-        # 1. Open Bantubet
-        update_status("Opening Bantubet...")
-        page.goto("https://bantubet.co.ao", timeout=60000, wait_until="domcontentloaded")
-        page.wait_for_timeout(4000)
-
-        # 2. Automated Login targeting the modal inputs explicitly
         try:
-            # Open modal if not already visible
-            pass_input = page.locator("input[type='password']:visible").first
-            if not pass_input.is_visible(timeout=2000):
-                entrar_header = page.locator("button:has-text('ENTRAR'), a:has-text('ENTRAR')").first
-                if entrar_header.is_visible(timeout=3000):
-                    entrar_header.click()
-                    page.wait_for_timeout(1500)
+            atualizar_status("A aceder à Bantubet...")
+            page.goto("https://bantubet.co.ao", timeout=60000)
+            page.wait_for_timeout(4000)
 
-            pass_input = page.locator("input[type='password']:visible").first
-            # Target visible phone/username input inside the login form/modal
-            user_input = page.locator(
-                "input[placeholder*='telefone' i]:visible, "
-                "input[placeholder*='Número' i]:visible, "
-                "form:has(input[type='password']) input:not([type='password']):not([type='checkbox']):not([type='hidden']):visible"
-            ).first
+            # 1. Realizar Login
+            atualizar_status("A efetuar login...")
+            btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar')").first
+            if btn_entrar.is_visible():
+                btn_entrar.click()
+                page.wait_for_timeout(2000)
 
-            if pass_input.is_visible(timeout=4000) and username:
-                update_status("Filling phone number and password...")
-                user_input.click()
-                user_input.fill(str(username).strip())
-                page.wait_for_timeout(500)
+            # Preenche os campos visíveis do modal de login
+            campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible").first
+            campo_pass = page.locator("input[type='password']:visible").first
 
-                pass_input.click()
-                pass_input.fill(str(password).strip())
-                page.wait_for_timeout(500)
+            campo_user.fill(PHONE)
+            campo_pass.fill(PASSWORD)
+            campo_pass.press("Enter")
+            page.wait_for_timeout(5000)
 
-                page.screenshot(path=DEBUG_IMG)
+            # 2. Abrir o jogo Aviator
+            atualizar_status("A abrir o jogo Aviator...")
+            page.goto("https://bantubet.co.ao", timeout=60000)
+            page.wait_for_timeout(8000)
 
-                # Click the green ENTRAR submit button inside the modal
-                submit_btn = page.locator("form:has(input[type='password']) button:has-text('ENTRAR'), button[type='submit']:visible").last
-                submit_btn.click()
-                update_status("Submitted login, waiting for session...")
-                page.wait_for_timeout(6000)
-                page.screenshot(path=DEBUG_IMG)
-        except Exception as e:
-            update_status(f"Login error: {str(e)[:80]}")
-            page.screenshot(path=DEBUG_IMG)
-
-        # 3. Navigate directly to Aviator or click the AVIATOR nav item
-        try:
-            update_status("Opening Aviator game...")
-            aviator_link = page.locator("a:has-text('AVIATOR'), [href*='aviator' i]").first
-            if aviator_link.is_visible(timeout=4000):
-                aviator_link.click()
-            else:
-                page.goto("https://games.bantubet.co.ao", timeout=60000, wait_until="domcontentloaded")
-            page.wait_for_timeout(7000)
-            page.screenshot(path=DEBUG_IMG)
-        except Exception as e:
-            update_status(f"Navigation note: {str(e)[:60]}")
-
-        # 4. Poll the Spribe iframe for round multipliers
-        update_status("Searching for Spribe Aviator iframe...")
-        loop_count = 0
-        while True:
-            loop_count += 1
-            if loop_count % 3 == 0:
-                page.screenshot(path=DEBUG_IMG)
-
-            target_frame = None
-            for frame in page.frames:
-                if "spribegaming.com" in frame.url:
-                    target_frame = frame
+            # 3. Localizar o iframe da Spribe
+            aviator_frame = None
+            for tentativa in range(15):
+                for frame in page.frames:
+                    if "spribe" in frame.url.lower() or "aviator" in frame.url.lower():
+                        if frame != page.main_frame:
+                            aviator_frame = frame
+                            break
+                if aviator_frame:
                     break
+                page.wait_for_timeout(2000)
 
-            if target_frame:
-                try:
-                    raw_texts = target_frame.locator(".payouts-block .payout, .result-history .payout, app-payouts-block div").all_inner_texts()
+            if not aviator_frame:
+                page.screenshot(path="debug.png")
+                atualizar_status("Erro: Iframe do Aviator não encontrado. Veja debug.png.")
+                return
 
-                    if not raw_texts:
-                        body_text = target_frame.locator("body").inner_text(timeout=2000)
-                        raw_texts = re.findall(r"\b\d+\.\d{2}x\b", body_text)
+            atualizar_status("Conectado ao Aviator! A monitorizar rondas...")
 
-                    multipliers = []
-                    for item in raw_texts:
-                        match = re.search(r"(\d+\.\d{2})x?", item.strip())
-                        if match:
-                            multipliers.append(match.group(1))
+            # 4. Loop contínuo de extração da barra de histórico
+            while True:
+                page.screenshot(path="debug.png")
+                # Extrai todos os textos que seguem o padrão de multiplicador (ex: 3.53x, 22.07x)
+                textos = aviator_frame.locator("div, span").all_inner_texts()
+                multiplicadores = []
 
-                    if multipliers:
-                        save_rounds(multipliers)
-                        update_status(f"Live! Latest: {multipliers[0]}x | Bar: {', '.join(multipliers[:5])}")
-                    else:
-                        update_status("In Spribe frame, waiting for history bar...")
-                except Exception as e:
-                    update_status(f"Reading frame: {str(e)[:60]}")
-            else:
-                frame_urls = [f.url[:40] for f in page.frames if f.url != "about:blank"]
-                update_status(f"Waiting for Spribe iframe... Active frames: {frame_urls}")
+                for t in textos:
+                    t_limpo = t.strip()
+                    if re.match(r"^\d+\.\d{2}x$", t_limpo):
+                        valor_num = float(t_limpo.replace("x", ""))
+                        multiplicadores.append(valor_num)
 
-            time.sleep(3)
+                # Filtra os primeiros 15 valores correspondentes à barra superior
+                barra_topo = multiplicadores[:15]
+                if barra_topo:
+                    salvar_novos_multiplicadores(barra_topo)
+                    atualizar_status(f"Ativo | Último multiplicador capturado: {barra_topo[0]}x")
+
+                time.sleep(3)
+
+        except Exception as e:
+            page.screenshot(path="debug.png")
+            atualizar_status(f"Erro durante execução: {str(e)}")
+        finally:
+            browser.close()
 
 if __name__ == "__main__":
-    USER = os.getenv("BANTUBET_USER", "")
-    PASS = os.getenv("BANTUBET_PASS", "")
-    run_scraper(USER, PASS)
+    run()
