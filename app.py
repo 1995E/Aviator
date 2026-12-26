@@ -164,14 +164,12 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                             frame_jogo = frame
                             break
 
-                # Deteta e tenta recuperar do erro "Retry limit of client config exceeded!"
                 if not frame_jogo and verificar_erro_client_config(page):
                     if tentativas_recuperacao < 3:
                         tentativas_recuperacao += 1
                         placeholder_status.warning(
                             f"Erro 'Retry limit of client config exceeded' detetado. A reiniciar sessão do jogo ({tentativas_recuperacao}/3)..."
                         )
-                        # Tenta clicar no card do Aviator na barra lateral ou recarregar o URL do jogo
                         card_lateral = page.locator("img[alt*='Aviator' i], a[href*='aviator' i]").first
                         if card_lateral.is_visible():
                             card_lateral.click(force=True)
@@ -223,4 +221,5 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 data=gerar_excel_bytes(st.session_state.dados),
                                 file_name="historico_aviator.xlsx",
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                key=f"dl_{ciclo}_{len(st.session_state.dados)}",
                             )
