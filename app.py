@@ -222,3 +222,4 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 label=f"Baixar Excel ({len(st.session_state.dados)} registos)",
                                 data=gerar_excel_bytes(st.session_state.dados),
                                 file_name="historico_aviator.xlsx",
+                            )
