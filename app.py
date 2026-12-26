@@ -9,10 +9,10 @@ st.set_page_config(page_title="Aviator Round History", layout="wide")
 
 CSV_FILE = "historico_aviator.csv"
 STATUS_FILE = "status.txt"
+LOG_FILE = "scraper_log.txt"
 
 st.title("📊 Extrator Automático de Histórico — Aviator (Bantubet)")
 
-# Inicializa o estado do subprocesso na sessão
 if "scraper_process" not in st.session_state:
     st.session_state.scraper_process = None
 
@@ -33,9 +33,14 @@ with st.sidebar:
             env = os.environ.copy()
             env["BANTUBET_USER"] = user_input
             env["BANTUBET_PASS"] = pass_input
+
+            # Limpa logs anteriores e inicia o processo gravando saída e erros
+            log_handle = open(LOG_FILE, "w", encoding="utf-8")
             st.session_state.scraper_process = subprocess.Popen(
                 [sys.executable, "scraper.py"],
-                env=env
+                env=env,
+                stdout=log_handle,
+                stderr=log_handle
             )
             st.success("Robô iniciado!")
 
@@ -44,10 +49,25 @@ with st.sidebar:
         st.session_state.scraper_process = None
         st.warning("Robô parado.")
 
+    st.divider()
+    if st.button("🗑️ Limpar Histórico e Cache", use_container_width=True):
+        for f_path in [CSV_FILE, STATUS_FILE, LOG_FILE, "ultima_sequencia.json", "rondas_processadas.json", "debug.png"]:
+            if os.path.exists(f_path):
+                os.remove(f_path)
+        st.rerun()
+
 # Exibição do estado atual
 if os.path.exists(STATUS_FILE):
     with open(STATUS_FILE, "r", encoding="utf-8") as f:
         st.info(f"**Estado atual:** {f.read()}")
+
+# Exibição de erros/logs técnicos do subprocesso
+if os.path.exists(LOG_FILE):
+    with open(LOG_FILE, "r", encoding="utf-8") as f:
+        conteudo_log = f.read().strip()
+        if conteudo_log:
+            with st.expander("🛠️ Ver Log Técnico / Erros do Robô", expanded=True):
+                st.code(conteudo_log)
 
 # Área principal dividida em Dados e Diagnóstico Visual
 tab_dados, tab_debug = st.tabs(["📈 Histórico Extraído", "🖥️ Ecrã do Navegador (Debug)"])
@@ -55,8 +75,7 @@ tab_dados, tab_debug = st.tabs(["📈 Histórico Extraído", "🖥️ Ecrã do N
 with tab_dados:
     if os.path.exists(CSV_FILE):
         df = pd.read_csv(CSV_FILE)
-        
-        # Métricas rápidas
+
         m1, m2, m3 = st.columns(3)
         m1.metric("Total de Rondas Capturadas", len(df))
         if not df.empty:
@@ -65,7 +84,6 @@ with tab_dados:
 
         st.dataframe(df, use_container_width=True)
 
-        # Botão para descarregar CSV
         csv_bytes = df.to_csv(index=False).encode("utf-8")
         st.download_button(
             label="📥 Descarregar CSV",
@@ -82,7 +100,7 @@ with tab_debug:
     else:
         st.write("Nenhuma captura disponível ainda.")
 
-# Atualização automática da página a cada 4 segundos enquanto o robô estiver ativo
+# Atualização automática da interface a cada 4 segundos enquanto o robô estiver em execução
 if st.session_state.scraper_process is not None and st.session_state.scraper_process.poll() is None:
     time.sleep(4)
     st.rerun()
