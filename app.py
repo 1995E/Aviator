@@ -224,5 +224,3 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 file_name="historico_aviator.xlsx",
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             )
-                            
-                            
