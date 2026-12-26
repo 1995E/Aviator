@@ -2,6 +2,9 @@ import time
 import os
 import re
 import json
+import shutil
+import subprocess
+import sys
 import pandas as pd
 from datetime import datetime
 from playwright.sync_api import sync_playwright
@@ -87,23 +90,46 @@ def processar_sequencia_dom(barra_atual):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(barra_atual, f)
 
+def obter_caminho_chromium():
+    # Procura o executável do Chromium instalado pelo packages.txt no Linux
+    for cmd in ["chromium", "chromium-browser", "google-chrome"]:
+        caminho = shutil.which(cmd)
+        if caminho:
+            return caminho
+    return None
+
 def run():
-    atualizar_status("A iniciar navegador...")
+    atualizar_status("A verificar navegador Chromium...")
     ids_vistos = carregar_ids()
     ultimo_capture_ws = 0
 
+    caminho_chrome = obter_caminho_chromium()
+    if not caminho_chrome:
+        atualizar_status("A descarregar Chromium do Playwright (primeira execução)...")
+        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=False)
+
     with sync_playwright() as p:
-        # Flags essenciais para rodar no Streamlit Cloud sem fechar por falta de memória
-        browser = p.chromium.launch(
-            headless=True,
-            args=[
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-gpu",
-                "--disable-blink-features=AutomationControlled"
-            ]
-        )
+        launch_args = [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-blink-features=AutomationControlled"
+        ]
+
+        # Se encontrou o Chromium do sistema (/usr/bin/chromium), usa-o diretamente
+        if caminho_chrome:
+            browser = p.chromium.launch(
+                executable_path=caminho_chrome,
+                headless=True,
+                args=launch_args
+            )
+        else:
+            browser = p.chromium.launch(
+                headless=True,
+                args=launch_args
+            )
+
         context = browser.new_context(
             viewport={"width": 1366, "height": 768},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -140,7 +166,6 @@ def run():
             page.wait_for_timeout(5000)
             page.screenshot(path="debug.png")
 
-            # Fechar eventuais pop-ups promocionais iniciais
             page.keyboard.press("Escape")
             page.wait_for_timeout(1000)
 
@@ -193,7 +218,6 @@ def run():
             while True:
                 page.screenshot(path="debug.png")
 
-                # Só usa leitura visual (DOM) se o WebSocket não tiver capturado nos últimos 10 segundos
                 if time.time() - ultimo_capture_ws > 10:
                     for frame in page.frames:
                         if frame != page.main_frame and any(k in frame.url.lower() for k in ["spribe", "aviator"]):
