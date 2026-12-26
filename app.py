@@ -44,7 +44,6 @@ def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
 
 
 def fechar_popups(page):
-    """Fecha modais promocionais e banners que bloqueiam a tela da Bantubet."""
     seletores_fechar = [
         "button[aria-label='Close' i]",
         "button[class*='close' i]",
@@ -58,7 +57,6 @@ def fechar_popups(page):
             page.keyboard.press("Escape")
         except Exception:
             pass
-
         for seletor in seletores_fechar:
             try:
                 botoes = page.locator(seletor)
@@ -66,7 +64,7 @@ def fechar_popups(page):
                     btn = botoes.nth(i)
                     if btn.is_visible():
                         btn.click(force=True, timeout=1000)
-                        page.wait_for_timeout(500)
+                        page.wait_for_timeout(400)
             except Exception:
                 continue
 
@@ -85,29 +83,33 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
         browser = p.chromium.launch(
             headless=True,
             executable_path=caminho_chromium,
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-blink-features=AutomationControlled",
+            ],
         )
-        context = browser.new_context(viewport={"width": 1366, "height": 900})
+        # Disfarça o navegador como um Safari/Chrome real em Angola
+        context = browser.new_context(
+            viewport={"width": 1366, "height": 900},
+            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            locale="pt-PT",
+            timezone_id="Africa/Luanda",
+        )
         page = context.new_page()
 
-        placeholder_status.info("1/4 - A aceder à Bantubet...")
+        placeholder_status.info("1/3 - A aceder à Bantubet e a fazer login...")
         page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
-
-        # Fecha pop-up promocional inicial (ex: Operação Dezembro)
-        placeholder_status.info("2/4 - A fechar pop-ups promocionais...")
         fechar_popups(page)
-        page.wait_for_timeout(1000)
 
-        # Tenta fazer login
-        placeholder_status.info("3/4 - A preencher dados de login...")
         try:
-            btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar'), [class*='login' i]:visible").first
+            btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar')").first
             if btn_entrar.is_visible():
                 btn_entrar.click(force=True)
-                page.wait_for_timeout(2000)
+                page.wait_for_timeout(1500)
 
-            campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible, input[name*='user' i]:visible").first
+            campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible").first
             campo_pass = page.locator("input[type='password']:visible").first
 
             if campo_user.is_visible() and campo_pass.is_visible():
@@ -116,52 +118,46 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 page.keyboard.press("Enter")
                 page.wait_for_timeout(5000)
                 fechar_popups(page)
-            else:
-                placeholder_status.warning("Campos de login não apareceram. A tentar abrir o jogo diretamente...")
         except Exception as e:
             placeholder_status.warning(f"Aviso no login: {e}")
 
-        # Tenta abrir o jogo Aviator
-        placeholder_status.info("4/4 - A abrir o jogo Aviator...")
-        abriu = False
-        for seletor in [
-            "a[href*='aviator' i]",
-            "img[alt*='Aviator' i]",
-            "span:has-text('Aviator')",
-            "div:has-text('Aviator')",
-        ]:
-            try:
-                el = page.locator(seletor).first
-                if el.is_visible():
-                    el.click(force=True)
-                    abriu = True
-                    page.wait_for_timeout(4000)
-                    break
-            except Exception:
-                continue
-
-        if not abriu:
-            page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(5000)
-
+        # Vai diretamente para o URL exato do jogo Aviator
+        placeholder_status.info("2/3 - A abrir a sala do Aviator...")
+        page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(6000)
         fechar_popups(page)
 
         ciclo = 0
+        tentativas_reload = 0
+
         while True:
             ciclo += 1
             try:
-                # Fecha qualquer pop-up tardio que apareça nos primeiros ciclos
-                if ciclo <= 3:
-                    fechar_popups(page)
-
                 frame_jogo = None
+                erro_client_config = False
+
                 for frame in page.frames:
-                    if "spribe" in frame.url.lower() or "aviator" in frame.url.lower():
+                    url_f = frame.url.lower()
+                    if "spribe" in url_f or "aviator" in url_f:
                         if frame.locator(".payouts-wrapper .payout").count() > 0:
                             frame_jogo = frame
                             break
+                        if frame.locator("text=Retry limit of client config exceeded").count() > 0:
+                            erro_client_config = True
 
-                # Atualiza o diagnóstico visual a cada 5 ciclos
+                if page.locator("text=Retry limit of client config exceeded").count() > 0:
+                    erro_client_config = True
+
+                # Se a Spribe der erro de configuração, recarrega a página até 3 vezes
+                if erro_client_config and tentativas_reload < 3:
+                    tentativas_reload += 1
+                    placeholder_status.warning(
+                        f"Spribe bloqueou a sessão inicial ('Retry limit'). A recarregar o jogo (tentativa {tentativas_reload}/3)..."
+                    )
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_timeout(6000)
+                    continue
+
                 if ciclo == 1 or ciclo % 5 == 0:
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
@@ -201,10 +197,13 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                 key=f"dl_{ciclo}_{len(st.session_state.dados)}",
                             )
-                else:
-                    placeholder_status.warning(
-                        f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo})."
+                elif erro_client_config:
+                    placeholder_status.error(
+                        "Bloqueio geográfico da Spribe: o servidor do Streamlit Cloud (EUA) está bloqueado pelo provedor do jogo. "
+                        "Para funcionar sem bloqueio, execute o Streamlit localmente no seu Mac."
                     )
+                else:
+                    placeholder_status.warning(f"A aguardar carregamento do Aviator... (Ciclo {ciclo})")
 
                 time.sleep(2)
 
@@ -233,11 +232,3 @@ placeholder_status = st.empty()
 placeholder_tabela = st.empty()
 
 if st.session_state.dados:
-    placeholder_tabela.dataframe(pd.DataFrame(st.session_state.dados).iloc[::-1], use_container_width=True)
-
-with st.expander("Diagnóstico Visual do Servidor (Ecrã do Navegador)", expanded=True):
-    placeholder_debug = st.empty()
-
-if iniciar:
-    iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug)
-
