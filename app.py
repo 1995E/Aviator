@@ -43,6 +43,34 @@ def gerar_excel_bytes(lista_dados: list[dict]) -> bytes:
     return buffer.getvalue()
 
 
+def fechar_popups(page):
+    """Fecha modais promocionais e banners que bloqueiam a tela da Bantubet."""
+    seletores_fechar = [
+        "button[aria-label='Close' i]",
+        "button[class*='close' i]",
+        ".modal button:has-text('×')",
+        ".modal button:has-text('X')",
+        "[role='dialog'] button",
+        "svg[data-icon='xmark']",
+    ]
+    for _ in range(3):
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+
+        for seletor in seletores_fechar:
+            try:
+                botoes = page.locator(seletor)
+                for i in range(botoes.count()):
+                    btn = botoes.nth(i)
+                    if btn.is_visible():
+                        btn.click(force=True, timeout=1000)
+                        page.wait_for_timeout(500)
+            except Exception:
+                continue
+
+
 def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug):
     usuario = st.secrets.get("BANTUBET_USER", "")
     senha = st.secrets.get("BANTUBET_PASS", "")
@@ -59,22 +87,27 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
             executable_path=caminho_chromium,
             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
         )
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        context = browser.new_context(viewport={"width": 1366, "height": 900})
         page = context.new_page()
 
-        placeholder_status.info("1/3 - A aceder à Bantubet...")
+        placeholder_status.info("1/4 - A aceder à Bantubet...")
         page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
 
-        # 1. Tenta fazer login
-        placeholder_status.info("2/3 - A preencher dados de login...")
-        try:
-            btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar')").first
-            if btn_entrar.is_visible():
-                btn_entrar.click()
-                page.wait_for_timeout(1500)
+        # Fecha pop-up promocional inicial (ex: Operação Dezembro)
+        placeholder_status.info("2/4 - A fechar pop-ups promocionais...")
+        fechar_popups(page)
+        page.wait_for_timeout(1000)
 
-            campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible").first
+        # Tenta fazer login
+        placeholder_status.info("3/4 - A preencher dados de login...")
+        try:
+            btn_entrar = page.locator("button:has-text('Entrar'), a:has-text('Entrar'), [class*='login' i]:visible").first
+            if btn_entrar.is_visible():
+                btn_entrar.click(force=True)
+                page.wait_for_timeout(2000)
+
+            campo_user = page.locator("input[type='text']:visible, input[type='tel']:visible, input[name*='user' i]:visible").first
             campo_pass = page.locator("input[type='password']:visible").first
 
             if campo_user.is_visible() and campo_pass.is_visible():
@@ -82,52 +115,61 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 campo_pass.fill(str(senha))
                 page.keyboard.press("Enter")
                 page.wait_for_timeout(5000)
+                fechar_popups(page)
             else:
-                placeholder_status.warning("Campos de login não encontrados no ecrã inicial.")
+                placeholder_status.warning("Campos de login não apareceram. A tentar abrir o jogo diretamente...")
         except Exception as e:
-            placeholder_status.warning(f"Erro ao tentar login: {e}")
+            placeholder_status.warning(f"Aviso no login: {e}")
 
-        # 2. Tenta abrir o jogo Aviator
-        placeholder_status.info("3/3 - A abrir o jogo Aviator...")
+        # Tenta abrir o jogo Aviator
+        placeholder_status.info("4/4 - A abrir o jogo Aviator...")
         abriu = False
-        for seletor in ["a[href*='aviator' i]", "img[alt*='Aviator' i]", "text=Aviator"]:
+        for seletor in [
+            "a[href*='aviator' i]",
+            "img[alt*='Aviator' i]",
+            "span:has-text('Aviator')",
+            "div:has-text('Aviator')",
+        ]:
             try:
                 el = page.locator(seletor).first
                 if el.is_visible():
-                    el.click()
+                    el.click(force=True)
                     abriu = True
+                    page.wait_for_timeout(4000)
                     break
             except Exception:
                 continue
 
         if not abriu:
             page.goto("https://bantubet.co.ao", wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(5000)
 
-        page.wait_for_timeout(5000)
+        fechar_popups(page)
 
         ciclo = 0
         while True:
             ciclo += 1
             try:
-                frame_jogo = None
-                urls_frames = []
+                # Fecha qualquer pop-up tardio que apareça nos primeiros ciclos
+                if ciclo <= 3:
+                    fechar_popups(page)
 
+                frame_jogo = None
                 for frame in page.frames:
-                    urls_frames.append(frame.url)
                     if "spribe" in frame.url.lower() or "aviator" in frame.url.lower():
                         if frame.locator(".payouts-wrapper .payout").count() > 0:
                             frame_jogo = frame
                             break
 
-                # Atualiza o painel de diagnóstico visual a cada 5 ciclos (~10 segundos)
+                # Atualiza o diagnóstico visual a cada 5 ciclos
                 if ciclo == 1 or ciclo % 5 == 0:
                     page.screenshot(path="debug.png")
                     with placeholder_debug.container():
-                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url}")
+                        st.caption(f"Última verificação: {datetime.now().strftime('%H:%M:%S')} | URL: {page.url} | Frames: {len(page.frames)}")
                         st.image("debug.png", caption="Ecrã atual do navegador no servidor", use_container_width=True)
 
                 if frame_jogo:
-                    placeholder_status.success("Conectado ao Aviator! A aguardar novas rondas...")
+                    placeholder_status.success("Conectado ao Aviator! A registar rondas em tempo real...")
                     textos = frame_jogo.locator(".payouts-wrapper .payout").all_inner_texts()
                     valores_atuais = []
                     for t in textos:
@@ -147,7 +189,6 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                                 })
                             st.session_state.historico_anterior = valores_atuais
 
-                            # Guarda cópia local e atualiza ecrã
                             df_atual = pd.DataFrame(st.session_state.dados)
                             df_atual.to_excel(ARQUIVO_LOCAL, index=False)
 
@@ -162,8 +203,7 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                             )
                 else:
                     placeholder_status.warning(
-                        f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo}). "
-                        "Verifique a imagem de diagnóstico abaixo para confirmar se o login foi concluído."
+                        f"A aguardar o carregamento da barra de histórico do Aviator... (Ciclo {ciclo})."
                     )
 
                 time.sleep(2)
@@ -173,7 +213,6 @@ def iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, pl
                 time.sleep(3)
 
 
-# Layout da interface
 col1, col2, col3 = st.columns([1, 1, 2])
 with col1:
     iniciar = st.button("Iniciar Captura", type="primary")
@@ -201,3 +240,4 @@ with st.expander("Diagnóstico Visual do Servidor (Ecrã do Navegador)", expande
 
 if iniciar:
     iniciar_robo(placeholder_status, placeholder_metrica, placeholder_tabela, placeholder_download, placeholder_debug)
+
