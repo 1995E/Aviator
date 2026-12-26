@@ -23,16 +23,22 @@ def is_scraper_running():
 # --- Sidebar Controls ---
 st.sidebar.header("Scraper Controls")
 
+# Verify Secrets are loaded
+has_user = "BANTUBET_USER" in st.secrets and bool(str(st.secrets["BANTUBET_USER"]).strip())
+has_pass = "BANTUBET_PASS" in st.secrets and bool(str(st.secrets["BANTUBET_PASS"]).strip())
+
+if has_user and has_pass:
+    st.sidebar.caption("🔑 Credentials detected in Secrets")
+else:
+    st.sidebar.error("⚠️ Missing BANTUBET_USER or BANTUBET_PASS in Secrets")
+
 if not is_scraper_running():
     if st.sidebar.button("▶️ Start Scraper", use_container_width=True):
         env = os.environ.copy()
-        try:
-            if "BANTUBET_USER" in st.secrets:
-                env["BANTUBET_USER"] = str(st.secrets["BANTUBET_USER"])
-            if "BANTUBET_PASS" in st.secrets:
-                env["BANTUBET_PASS"] = str(st.secrets["BANTUBET_PASS"])
-        except Exception:
-            pass
+        if has_user:
+            env["BANTUBET_USER"] = str(st.secrets["BANTUBET_USER"])
+        if has_pass:
+            env["BANTUBET_PASS"] = str(st.secrets["BANTUBET_PASS"])
 
         st.session_state.scraper_process = subprocess.Popen(
             [sys.executable, SCRAPER_SCRIPT], env=env
@@ -48,6 +54,9 @@ else:
 
 st.sidebar.divider()
 auto_refresh = st.sidebar.checkbox("Auto-refresh every 5 seconds", value=True)
+
+if st.sidebar.button("🔄 Refresh Now", use_container_width=True):
+    st.rerun()
 
 if st.sidebar.button("🗑️ Clear History", use_container_width=True):
     for f_path in [CSV_FILE, DEBUG_IMG, STATUS_FILE]:
