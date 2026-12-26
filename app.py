@@ -1,106 +1,113 @@
-import streamlit as st
-import subprocess
-import sys
-import os
 import time
+from datetime import datetime
+import os
 import pandas as pd
+from playwright.sync_api import sync_playwright
 
-st.set_page_config(page_title="Aviator Round History", layout="wide")
+ARQUIVO_EXCEL = "historico_aviator.xlsx"
+URL_SITE = "https://bantubet.co.ao"
 
-CSV_FILE = "historico_aviator.csv"
-STATUS_FILE = "status.txt"
-LOG_FILE = "scraper_log.txt"
 
-st.title("📊 Extrator Automático de Histórico — Aviator (Bantubet)")
+def salvar_no_excel(novo_valor: float):
+    """Adiciona uma nova linha com data, hora e multiplicador ao ficheiro Excel."""
+    agora = datetime.now()
+    nova_linha = pd.DataFrame([{
+        "Data": agora.strftime("%Y-%m-%d"),
+        "Hora": agora.strftime("%H:%M:%S"),
+        "Multiplicador": novo_valor,
+    }])
 
-if "scraper_process" not in st.session_state:
-    st.session_state.scraper_process = None
-
-# Barra lateral para credenciais e controlo
-with st.sidebar:
-    st.header("Configurações da Conta")
-    user_input = st.text_input("Telefone / Utilizador", value=st.secrets.get("BANTUBET_USER", ""))
-    pass_input = st.text_input("Palavra-passe", type="password", value=st.secrets.get("BANTUBET_PASS", ""))
-
-    col1, col2 = st.columns(2)
-    iniciar = col1.button("▶️ Iniciar", use_container_width=True)
-    parar = col2.button("⏹️ Parar", use_container_width=True)
-
-    if iniciar:
-        if not user_input or not pass_input:
-            st.error("Insira o telefone e a palavra-passe.")
-        elif st.session_state.scraper_process is None or st.session_state.scraper_process.poll() is not None:
-            env = os.environ.copy()
-            env["BANTUBET_USER"] = user_input
-            env["BANTUBET_PASS"] = pass_input
-
-            # Limpa logs anteriores e inicia o processo gravando saída e erros
-            log_handle = open(LOG_FILE, "w", encoding="utf-8")
-            st.session_state.scraper_process = subprocess.Popen(
-                [sys.executable, "scraper.py"],
-                env=env,
-                stdout=log_handle,
-                stderr=log_handle
-            )
-            st.success("Robô iniciado!")
-
-    if parar and st.session_state.scraper_process is not None:
-        st.session_state.scraper_process.terminate()
-        st.session_state.scraper_process = None
-        st.warning("Robô parado.")
-
-    st.divider()
-    if st.button("🗑️ Limpar Histórico e Cache", use_container_width=True):
-        for f_path in [CSV_FILE, STATUS_FILE, LOG_FILE, "ultima_sequencia.json", "rondas_processadas.json", "debug.png"]:
-            if os.path.exists(f_path):
-                os.remove(f_path)
-        st.rerun()
-
-# Exibição do estado atual
-if os.path.exists(STATUS_FILE):
-    with open(STATUS_FILE, "r", encoding="utf-8") as f:
-        st.info(f"**Estado atual:** {f.read()}")
-
-# Exibição de erros/logs técnicos do subprocesso
-if os.path.exists(LOG_FILE):
-    with open(LOG_FILE, "r", encoding="utf-8") as f:
-        conteudo_log = f.read().strip()
-        if conteudo_log:
-            with st.expander("🛠️ Ver Log Técnico / Erros do Robô", expanded=True):
-                st.code(conteudo_log)
-
-# Área principal dividida em Dados e Diagnóstico Visual
-tab_dados, tab_debug = st.tabs(["📈 Histórico Extraído", "🖥️ Ecrã do Navegador (Debug)"])
-
-with tab_dados:
-    if os.path.exists(CSV_FILE):
-        df = pd.read_csv(CSV_FILE)
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Total de Rondas Capturadas", len(df))
-        if not df.empty:
-            m2.metric("Último Multiplicador", f"{df.iloc[0]['Multiplicador']}x")
-            m3.metric("Maior Multiplicador", f"{df['Multiplicador'].max()}x")
-
-        st.dataframe(df, use_container_width=True)
-
-        csv_bytes = df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="📥 Descarregar CSV",
-            data=csv_bytes,
-            file_name="historico_aviator_bantubet.csv",
-            mime="text/csv"
-        )
+    if os.path.exists(ARQUIVO_EXCEL):
+        df_existente = pd.read_excel(ARQUIVO_EXCEL)
+        df_final = pd.concat([df_existente, nova_linha], ignore_index=True)
     else:
-        st.write("Aguardando a captura das primeiras rondas...")
+        df_final = nova_linha
 
-with tab_debug:
-    if os.path.exists("debug.png"):
-        st.image("debug.png", caption="Última captura do navegador em segundo plano", use_container_width=True)
-    else:
-        st.write("Nenhuma captura disponível ainda.")
+    # Nota: O ficheiro Excel não pode estar aberto no programa Excel enquanto o robô escreve
+    df_final.to_excel(ARQUIVO_EXCEL, index=False)
+    print(f"[{agora.strftime('%H:%M:%S')}] Novo resultado guardado: {novo_valor}x")
 
-# Atualização automática da interface a cada 4 segundos enquanto o robô estiver em execução
-if st.session_state.scraper_process is not None and st.session_state.scraper_process.poll() is None:
-    time.sleep(4)
-    st.rerun()
+
+def detectar_novos_valores(anterior: list[float], atual: list[float]) -> list[float]:
+    """
+    Compara a barra de histórico anterior com a atual para encontrar apenas
+    os novos multiplicadores, mantendo valores idênticos consecutivos.
+    A barra do Aviator mostra o resultado mais recente à esquerda (índice 0).
+    """
+    if not anterior:
+        # Na primeira leitura, guarda apenas o mais recente para iniciar o acompanhamento
+        return [atual[0]] if atual else []
+
+    if atual == anterior:
+        return []
+
+    # Procura o maior alinhamento (sobreposição) entre o fim da nova lista e a lista anterior
+    max_k = min(len(atual), len(anterior))
+    for k in range(max_k, 0, -1):
+        if atual[k:] == anterior[: len(anterior) - k]:
+            # Os 'k' primeiros elementos são novos (retorna do mais antigo para o mais novo)
+            return list(reversed(atual[:k]))
+
+    # Caso tenham ocorrido muitas rondas rápidas de uma vez, guarda o topo
+    return [atual[0]]
+
+
+def iniciar_robo():
+    historico_anterior = []
+
+    with sync_playwright() as p:
+        # Abre o navegador visível para permitir o login manual e contornar bloqueios
+        browser = p.chromium.launch(headless=False)
+        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = context.new_page()
+
+        print(f"A abrir {URL_SITE}...")
+        page.goto(URL_SITE)
+
+        print("\n" + "=" * 60)
+        print("AÇÃO NECESSÁRIA NO NAVEGADOR:")
+        print("1. Faça login na sua conta Bantubet.")
+        print("2. Abra o jogo Aviator até aparecer a barra de resultados.")
+        print("=" * 60 + "\n")
+
+        while True:
+            try:
+                # O jogo Aviator corre dentro de um iframe (geralmente spribegaming ou launch)
+                frame_jogo = None
+                for frame in page.frames:
+                    if "spribe" in frame.url or "aviator" in frame.url.lower():
+                        # Verifica se a barra de histórico existe dentro deste frame
+                        if frame.locator(".payouts-wrapper .payout").count() > 0:
+                            frame_jogo = frame
+                            break
+
+                if frame_jogo:
+                    # Lê todos os textos da barra destacada a vermelho (ex: ['3.53x', '4.01x', ...])
+                    textos = frame_jogo.locator(".payouts-wrapper .payout").all_inner_texts()
+
+                    # Limpa o 'x' e converte para número decimal
+                    valores_atuais = []
+                    for t in textos:
+                        limpo = t.strip().lower().replace("x", "").replace(",", ".")
+                        if limpo:
+                            valores_atuais.append(float(limpo))
+
+                    if valores_atuais:
+                        novos = detectar_novos_valores(historico_anterior, valores_atuais)
+                        for valor in novos:
+                            salvar_no_excel(valor)
+                        historico_anterior = valores_atuais
+
+                # Verifica a cada 2 segundos
+                time.sleep(2)
+
+            except PermissionError:
+                print("⚠️ AVISO: Feche o ficheiro 'historico_aviator.xlsx' no Excel para o robô poder gravar!")
+                time.sleep(3)
+            except Exception as e:
+                print(f"A aguardar carregamento do jogo... ({e})")
+                time.sleep(3)
+
+
+if __name__ == "__main__":
+    iniciar_robo()
