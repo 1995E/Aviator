@@ -8,6 +8,16 @@ import streamlit as st
 st.set_page_config(page_title="Aviator Round History", layout="wide")
 st.title("Aviator Live Round History Tracker")
 
+# Inside app.py where you launch subprocess.Popen:
+env = os.environ.copy()
+if "BANTUBET_USER" in st.secrets:
+    env["BANTUBET_USER"] = st.secrets["BANTUBET_USER"]
+    env["BANTUBET_PASS"] = st.secrets["BANTUBET_PASS"]
+
+st.session_state.scraper_process = subprocess.Popen(
+    [sys.executable, SCRAPER_SCRIPT], env=env
+)
+
 CSV_FILE = "rounds.csv"
 SCRAPER_SCRIPT = "scraper.py"
 
