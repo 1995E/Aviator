@@ -1,52 +1,56 @@
-import os
-import re
-import time
-from datetime import datetime
-import mss
+import io
 import pandas as pd
-from PIL import Image
-import pytesseract
+import requests
+import streamlit as st
 
-OUTPUT_FILE = "aviator_history.xlsx"
-STATUS_FILE = "status.txt"
+st.set_page_config(page_title="Aviator Round History", layout="wide")
+st.title("Aviator Round History — Live Monitor")
 
-# Adjust these 4 coordinates to match the red rectangle on your screen
-HISTORY_BAR_REGION = {"top": 275, "left": 430, "width": 580, "height": 45}
-
-
-def read_bar_ocr() -> list[str]:
-    with mss.mss() as sct:
-        screenshot = sct.grab(HISTORY_BAR_REGION)
-        img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
-        # Upscale 3x and convert to grayscale for accurate OCR on small colored text
-        img = img.convert("L").resize((img.width * 3, img.height * 3))
-        text = pytesseract.image_to_string(img, config="--psm 6")
-        return re.findall(r"\d+\.\d{2}x", text)
+BIN_ID = st.secrets["BIN_ID"]
+API_KEY = st.secrets["API_KEY"]
+URL = f"https://jsonbin.io{BIN_ID}"
+HEADERS = {"X-Master-Key": API_KEY}
 
 
-def run_ocr_scraper():
-    previous = []
-    with open(STATUS_FILE, "w") as f:
-        f.write("OCR Screen Reader active. Keep Aviator visible on screen.")
-
-    while True:
-        current = read_bar_ocr()
-        if current and current != previous:
-            newest = current[0]
-            now = datetime.now()
-            row = pd.DataFrame([{
-                "Date": now.strftime("%Y-%m-%d"),
-                "Time": now.strftime("%H:%M:%S"),
-                "Multiplier": newest,
-                "Numeric_Value": float(newest.replace("x", "")),
-            }])
-            df = pd.concat([pd.read_excel(OUTPUT_FILE), row], ignore_index=True) if os.path.exists(OUTPUT_FILE) else row
-            df.to_excel(OUTPUT_FILE, index=False)
-            print(f"[{now.strftime('%H:%M:%S')}] OCR Read: {newest} | Full bar: {current}")
-            previous = current
-        time.sleep(2)
+def load_rounds() -> pd.DataFrame:
+    resp = requests.get(f"{URL}/latest", headers=HEADERS, timeout=10)
+    resp.raise_for_status()
+    records = resp.json().get("record", {}).get("rounds", [])
+    return pd.DataFrame(records)
 
 
-if __name__ == "__main__":
-    run_ocr_scraper()
+def to_excel_bytes(df: pd.DataFrame) -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False)
+    return buf.getvalue()
 
+
+@st.fragment(run_every=3)
+def live_dashboard():
+    try:
+        df = load_rounds()
+    except Exception as e:
+        st.error(f"Could not fetch data: {e}")
+        return
+
+    if df.empty:
+        st.info("Waiting for data from your Mac collector...")
+        return
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total Rounds", len(df))
+    m2.metric("Latest Multiplier", df.iloc[-1]["Multiplier"])
+    m3.metric("Highest Multiplier", f"{df['Numeric_Value'].max():.2f}x")
+
+    st.download_button(
+        label="Download Excel (.xlsx)",
+        data=to_excel_bytes(df),
+        file_name="aviator_history.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    st.dataframe(df.iloc[::-1], use_container_width=True)
+
+
+live_dashboard()
