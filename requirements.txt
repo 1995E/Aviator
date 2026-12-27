@@ -1,7 +1,9 @@
-streamlit
 pandas
-openpyxl
-playwright
-mss
-pytesseract
-Pillow
+numpy 
+openpyxl 
+scipy 
+statsmodels 
+scikit-learn 
+matplotlib
+joblib 
+streamlit
