@@ -37,7 +37,8 @@ NOISE_TOL = 0.03  # differences below this are noise at these sample sizes
 with st.sidebar:
     st.caption("**Data source**")
     path = st.text_input("Excel file path", value="multipliers.xlsx")
-    upload = st.file_uploader("… or use a one-off snapshot", type=["xlsx", "xlsm", "xls"])
+    #upload = st.file_uploader("… or use a one-off snapshot", type=["xlsx", "xlsm", "xls"])
+    upload = "/Users/edinhobenite/Documents/Python/historico_aviator.xlsx"
     live = st.toggle("Live refresh", value=True)
     every = st.slider("Refresh every (seconds)", 2, 120, 5)
     st.divider()
