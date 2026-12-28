@@ -1,10 +1,6 @@
-pandas
-numpy 
-openpyxl 
-scipy 
-statsmodels 
-scikit-learn 
-matplotlib
-joblib 
 streamlit
-stats_core
+pandas
+numpy
+openpyxl
+scikit-learn
+scipy
