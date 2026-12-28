@@ -4,8 +4,3 @@ numpy
 openpyxl
 scikit-learn
 scipy
-tempfile
-os
-math
-re
-time
