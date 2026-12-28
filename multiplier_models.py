@@ -68,6 +68,38 @@ def power_law_distribution(edges, c):
     return probs / tot
 
 
+def instant_share(y, n_classes):
+    """Smoothed share of the rounds below 1.5 that crash exactly at 1.00."""
+    import numpy as np
+
+    y = np.asarray(y, dtype=int).ravel()
+    c0 = float(np.sum(y == 0)) if n_classes > 0 else 0.0
+    c1 = float(np.sum(y == 1)) if n_classes > 1 else 0.0
+    share = (c0 + 0.5) / (c0 + c1 + 1.0)
+    return float(np.clip(share, 0.002, 0.5))
+
+
+def _n_classes(edges, instant):
+    """Number of rows the model must predict: edges plus the optional instant bin."""
+    import numpy as np
+
+    edges = np.asarray(edges, dtype=float).ravel()
+    if instant and len(edges) >= 2 and edges[0] <= 1.0 + 1e-9:
+        return len(edges)
+    return len(edges) - 1
+
+
+def power_law_with_instant(edges, c, share):
+    """Power-law probabilities with the first range split into instant / rest."""
+    import numpy as np
+
+    base = power_law_distribution(edges, c)
+    if share is None or len(base) == 0:
+        return base
+    part = float(base[0]) * float(share)
+    return np.concatenate([[part, float(base[0]) - part], base[1:]])
+
+
 def empirical_distribution(y, n_classes, alpha=2.0):
     """Laplace-smoothed histogram over n_classes intervals."""
     import numpy as np
@@ -159,21 +191,22 @@ def next_feature_row(m, y, n_classes, lags=5, window=10):
     return _feature_row(m, y, n, n_classes, lags, window).reshape(1, -1)
 
 
-def predict_all(m, y, edges):
+def predict_all(m, y, edges, instant=True):
     """Return the four candidate forecasts for the next round."""
     import numpy as np
 
     m = np.asarray(m, dtype=float).ravel()
     y = np.asarray(y, dtype=int).ravel()
     edges = np.asarray(edges, dtype=float).ravel()
-    K = len(edges) - 1
+    K = _n_classes(edges, instant)
 
     empirical = empirical_distribution(y, K)
     out = {"empirical": empirical}
 
     try:
         c = fit_power_law_c(m, edges)
-        out["power_law"] = power_law_distribution(edges, c)
+        share = instant_share(y, K) if K > len(edges) - 1 else None
+        out["power_law"] = power_law_with_instant(edges, c, share)
     except Exception:
         out["power_law"] = empirical
 
@@ -221,7 +254,7 @@ def _brier(p, y_true, n_classes):
     return float(np.sum((np.asarray(p, dtype=float) - onehot) ** 2))
 
 
-def walk_forward(m, y, edges, window=60, min_train=40):
+def walk_forward(m, y, edges, window=60, min_train=40, instant=True):
     """Strict walk-forward backtest returning (scores, cumulative losses)."""
     import numpy as np
     import pandas as pd
@@ -231,7 +264,7 @@ def walk_forward(m, y, edges, window=60, min_train=40):
     m = np.asarray(m, dtype=float).ravel()
     y = np.asarray(y, dtype=int).ravel()
     edges = np.asarray(edges, dtype=float).ravel()
-    K = len(edges) - 1
+    K = _n_classes(edges, instant)
     n = len(m)
     start_i = max(min_train + 10, n - window)
     n_rounds = n - start_i
@@ -249,7 +282,7 @@ def walk_forward(m, y, edges, window=60, min_train=40):
     round_indices = []
 
     for i in range(start_i, n):
-        preds = predict_all(m[:i], y[:i], edges)
+        preds = predict_all(m[:i], y[:i], edges, instant=instant)
         y_true = int(y[i])
         for k in keys:
             p = np.asarray(preds[k], dtype=float)
@@ -372,14 +405,14 @@ def _permutation_test(y, K, n_perm=800, seed=0):
     return float((1 + count) / (1 + n_perm))
 
 
-def signal_report(m, y, edges):
+def signal_report(m, y, edges, instant=True):
     """Summarise whether the multiplier sequence shows any memory."""
     import numpy as np
 
     m = np.asarray(m, dtype=float).ravel()
     y = np.asarray(y, dtype=int).ravel()
     edges = np.asarray(edges, dtype=float).ravel()
-    K = len(edges) - 1
+    K = _n_classes(edges, instant)
     n = len(m)
 
     c = fit_power_law_c(m, edges) if n > 0 else 0.5
@@ -438,3 +471,4 @@ def signal_report(m, y, edges):
         "any_signal": any_signal,
         "verdict": verdict,
     }
+

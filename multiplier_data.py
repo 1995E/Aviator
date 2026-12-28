@@ -1,4 +1,9 @@
-"""Utilities for turning a live Excel crash-game feed into binned probability data."""
+"""Utilities for turning a live Excel crash-game feed into binned probability data.
+
+Intervals are right-open [low, high) plus one special row for the instant crash:
+a multiplier of exactly 1.00 is its own outcome in most crash games, so it is
+reported separately instead of being hidden inside the first range.
+"""
 
 from __future__ import annotations
 
@@ -13,11 +18,26 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-DEFAULT_EDGES = (1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0, 20.0, 50.0, float('inf'))
+# 1.0 | 1.0-1.5 | 1.5-2.5 | 2.5-3.5 | 3.5-4.5 | 4.5-5.5 | 5.5-10 | 10-15 | 15-20 | 20+
+DEFAULT_EDGES = (1.0, 1.5, 2.5, 3.5, 4.5, 5.5, 10.0, 15.0, 20.0, float('inf'))
+
+# values this close to 1.0 count as the instant crash (they display as 1.00x)
+INSTANT_EPS = 0.005
 
 _MULT_ALIASES = ('multiplicador', 'multiplier', 'odd', 'odds', 'mult', 'value', 'result')
 _TIME_ALIASES = ('data_hora', 'datetime', 'timestamp', 'data', 'time', 'date', 'hora', 'criado_em')
 _INF_TOKENS = ('inf', '+', 'max', 'infinity', '+inf', 'infinito')
+
+
+def uses_instant(edges) -> bool:
+    """True when the first edge is 1.0, i.e. an instant-crash bin makes sense."""
+    values = [float(e) for e in edges]
+    return len(values) >= 2 and values[0] <= 1.0 + 1e-9
+
+
+def n_bins(edges, instant: bool = True) -> int:
+    return len(edges) - 1 + (1 if (instant and uses_instant(edges)) else 0)
+
 
 
 def _key(name) -> str:
@@ -52,12 +72,17 @@ def parse_edges(text: str) -> list[float]:
             edges.append(float(token))
         except ValueError as exc:
             raise ValueError(f'invalid edge value: {token!r}') from exc
+    if len(edges) < 1:
+        raise ValueError('at least one edge is required')
+    # the top interval is always open: a trailing finite number becomes its
+    # floor ('..., 20' -> '... , 20, inf', i.e. the last row is '>20')
+    if not math.isinf(edges[-1]):
+        edges.append(float('inf'))
     if len(edges) < 2:
         raise ValueError('at least two edges are required')
-    edges[-1] = float('inf')
     for low, high in zip(edges, edges[1:]):
         if not low < high:
-            raise ValueError(f'edges must be strictly increasing: {edges}')
+            raise ValueError(f'edges must be strictly increasing: {edges[: -1]}')
     return edges
 
 
@@ -65,19 +90,38 @@ def edges_to_text(edges) -> str:
     return ', '.join(_fmt_edge(edge) for edge in edges)
 
 
-def bin_labels(edges) -> list[str]:
+def _edge_text(value: float) -> str:
+    """1.0, 1.5, 10, 20 — short but keeps the .0 on the low edges."""
+    if math.isinf(value):
+        return '\u221e'
+    return f'{value:.0f}' if value >= 2 and float(value).is_integer() else f'{value:.2f}'.rstrip('0').rstrip('.')
+
+
+def bin_labels(edges, instant: bool = True) -> list[str]:
+    """Labels for every row, with '=1.00' first when the instant bin is on."""
     values = [float(edge) for edge in edges]
-    labels: list[str] = []
-    for low, high in zip(values, values[1:]):
-        labels.append(f'{low:.1f}+' if math.isinf(high) else f'{low:.1f}\u2013{high:.1f}')
+    labels = [
+        ('>' + _edge_text(low) if math.isinf(high) else f'{_edge_text(low)}\u2013{_edge_text(high)}')
+        for low, high in zip(values, values[1:])
+    ]
+    if instant and uses_instant(values):
+        labels[0] = f'1.01\u2013{_edge_text(values[1])}'
+        labels.insert(0, '=1.00')
     return labels
 
 
-def assign_bins(values, edges) -> np.ndarray:
+def assign_bins(values, edges, instant: bool = True) -> np.ndarray:
+    """Bin index per value; index 0 is the instant crash when `instant` is on."""
     bounds = np.asarray([float(edge) for edge in edges], dtype=float)
     data = np.asarray(values, dtype=float)
     positions = np.searchsorted(bounds, np.nan_to_num(data, nan=-np.inf), side='right') - 1
-    return np.clip(positions, 0, max(len(bounds) - 2, 0)).astype(int)
+    positions = np.clip(positions, 0, max(len(bounds) - 2, 0)).astype(int)
+    if not instant or not uses_instant(bounds):
+        return positions
+    shifted = positions + 1
+    instant_rows = (positions == 0) & (np.nan_to_num(data, nan=np.inf) < 1.0 + INSTANT_EPS)
+    shifted[instant_rows] = 0
+    return shifted
 
 
 def _parse_one(value) -> float:
@@ -214,3 +258,6 @@ def load_bytes(raw: bytes, name: str) -> Dataset:
     else:
         frame = pd.read_excel(buffer, engine='openpyxl')
     return normalize(frame, source=str(name), mtime=None)
+
+
+

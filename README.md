@@ -1,66 +1,103 @@
-# Multiplier Interval Predictor
+# Crash multiplier intervals — live Streamlit app
 
-## What it does
+Shows the probability that the **next** crash-game multiplier lands in each interval,
+reading an Excel workbook that keeps growing while the app runs.
 
-A small Streamlit app that predicts the probability that the next crash-game
-multiplier lands in a given interval. Intervals are 1.0-1.5, 1.5-2.0, 2.0-2.5,
-3.0-4.0, 5.0-10.0, 10.0-20.0, 20.0-50.0 and 50.0+ by default. It reads a live
-Excel workbook whose rows are appended as rounds happen, refits four models on
-the history it finds, compares them, and shows the chosen model's probabilities.
+Rows shown, in order:
 
-Files:
+| row | meaning |
+|-----|---------|
+| `=1.00` | instant crash, multiplier below 1.005 |
+| `1.01–1.5` | between the instant crash and 1.5 |
+| `1.5–2.5` | |
+| `2.5–3.5` | |
+| `3.5–4.5` | |
+| `4.5–5.5` | |
+| `5.5–10` | |
+| `10–15` | |
+| `15–20` | |
+| `>20` | open-ended top |
 
-- `app.py` — the Streamlit interface, live file loading, interval handling.
-- `multiplier_data.py` — reading and cleaning the workbook, parsing rows.
-- `multiplier_models.py` — the four models and the walk-forward comparison.
+## Why there is a `1.01–1.5` row
 
-## How to run
+The list of intervals you gave starts at `1.5–2.5`, but about a third of all rounds
+land between 1.01 and 1.49 (65 of 196 in this file). Dropping them would leave a hole in
+the distribution and make every other row wrong, so they are kept as their own row.
+`=1.00` is separate because an instant crash is an outcome, not a range.
 
-1. `pip install -r requirements.txt`
-2. Put the workbook next to `app.py` as `multipliers.xlsx`, or type its path in
-   the sidebar.
-3. `streamlit run app.py`
+If you would rather fold that row into the `=1.00` row, say so and I will change the
+default — it is a one-line edit in `multiplier_data.py`.
 
-## Expected columns
+## Run
 
-The sheet needs `Data_Hora` (timestamp of the round) and `Multiplicador`,
-written like `2.84x`. An extra `Historico_Recente` column is ignored.
+```
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-## How the live feed is handled
+Put the workbook next to `app.py` as `multipliers.xlsx`, or type its full path in the
+sidebar (`C:\Users\you\Documents\multipliers.xlsx`). Accepted columns: a timestamp
+(`Data_Hora`, `timestamp`, `time`, …) and a multiplier (`Multiplicador`, `multiplier`,
+`odd`, …) written as `2.84x`, `2,84x` or `2.84`. Extra columns such as `Historico_Recente`
+are ignored.
 
-The file is re-read only when its modification timestamp or size changes, so
-the app does not parse the workbook on every rerun. If another program holds
-the file open, reads are retried. Duplicate rows are dropped before modelling.
-The page re-renders every few seconds, so new rounds appear on their own.
+## How the live file is handled
 
-## The four models
+* The app stats the workbook on every refresh and keeps a signature of
+  `(mtime_ns, size)`. The file is re-read **only** when that signature changes, so a
+  3-second refresh costs milliseconds when nothing moved.
+* On a change it reloads the rows, refits every model, and the `Next round` table shows
+  a `Δ vs last update (pp)` column — how far each probability moved in percentage points.
+  The header carries the time of the last refit and how many rows arrived.
+* Reads retry while another program holds the file (Excel saving, a writer script).
+* Rows are sorted by timestamp and repeated `(time, multiplier)` pairs are dropped, so a
+  writer that rewrites its last line does not double-count.
+* Each forecast is written to `prediction_ledger.json` next to the app. When the next row
+  lands it is scored against what actually happened, which is the **Live track record**
+  tab: log loss, Brier, top-1 and top-2 hit rates.
+* Two practical notes. Excel must **save** for changes to be visible — a cell being typed
+  is not in the file yet. And if Excel has the workbook open, its lock can block another
+  program from appending; keep the writer and the viewer on the same saved file, or close
+  Excel while a script appends.
+* This all works because the app runs on the same computer as the file. Hosted elsewhere
+  it cannot see your local disk — use the snapshot upload in the sidebar there.
 
-- **Power law** — fits `P(X >= k) = c / k` to the observed multipliers.
-- **Empirical histogram** — the smoothed frequency of each interval in history.
-- **First-order Markov** — transition probabilities between intervals.
-- **Random forest** — trained on lag features of the previous multipliers.
+## Models
 
-The app compares them strictly walk-forward: each model is scored on rounds it
-had not seen yet, using log loss. Auto mode picks the lowest score. You can
-also force a model from the sidebar.
+* **Power law (memoryless)** — one parameter, `P(X ≥ k) = c/k`, fitted by least squares on
+  the empirical survival curve; the instant share is split off with the observed rate.
+* **Empirical frequencies** — Laplace-smoothed histogram of the past rows.
+* **Markov** — first-order transition matrix over intervals, rows smoothed to the marginal.
+* **Random forest** — small forest on lag features (last 5 multipliers, window stats,
+  previous two intervals).
+* `auto` picks the model with the lowest **walk-forward** log loss: refit on rounds
+  `0…i-1`, score round `i`, for every round in the window. Nothing is trained on the future.
 
-## Changing the intervals
+## Files
 
-Edit the edges text field in the sidebar, e.g. `1,1.5,2,2.5,3,4,5,10,20,50,inf`.
-Intervals are right-open, so a multiplier of exactly 1.5 belongs to 1.5-2.0.
+| file | what it does |
+|------|--------------|
+| `app.py` | Streamlit UI, live file watching, prediction ledger |
+| `multiplier_data.py` | reading/cleaning the workbook, interval edges and labels |
+| `multiplier_models.py` | the four models, walk-forward backtest, signal tests |
+| `requirements.txt` | dependencies |
 
 ## What this data says
 
-Measured on the 196-round sample:
+On the 196-round sample:
 
-- The fitted tail constant is c = 0.9575, which is a 4.2 percent house edge.
-- Uniformity test p = 0.85. No autocorrelation exceeds the band. Runs test
-  p = 0.32. Transition-table permutation test p = 0.53.
-- Walk-forward log loss over the last 60 rounds: 1.964 for the empirical
-  histogram, 1.974 for the random forest, 1.983 for the power law, 2.100 for
-  the Markov chain.
+* survival fits `c = 0.939`, i.e. about a 6 % edge in the payout curve;
+* uniformity test p = 0.44, runs test p = 0.32, interval-to-interval permutation p = 0.24,
+  no autocorrelation outside the band;
+* walk-forward log loss over the last 60 rounds: random forest 1.846, Markov 1.866,
+  power law 1.870, empirical 1.879.
 
-Because the sequence carries no measurable memory, these numbers describe the
-base distribution of the game rather than a forecast of the next round, and the
-app says so on screen. The honest conclusion is that the only thing to predict
-here is the shape of the distribution, and it is already close to c/k.
+Every gap there is inside sampling noise (roughly 0.03 at this size), and no signal test
+flagged structure. So the app treats the numbers as the base distribution of the game,
+not as a forecast of the next round, and says so in the banner on top. That is the honest
+reading: a memoryless game's next multiplier cannot be predicted from its past, and the
+only stable thing to estimate is the shape of the distribution, which is already close to
+`c/k`. Watch the **Live track record** tab as the file grows — if a model ever beats the
+baseline out-of-sample by more than noise, that tab is where it would show up.
+
+
